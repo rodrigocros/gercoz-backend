@@ -33,6 +33,11 @@ enum OrderStatus {
   CANCELLED
 }
 
+enum PurchaseSource {
+  MANUAL
+  INVOICE
+}
+
 model Restaurant {
   id           String           @id @default(cuid())
   name         String
@@ -49,6 +54,8 @@ model Restaurant {
   categories   Category[]
   products     Product[]
   orders       Order[]
+  suppliers    Supplier[]
+  purchases    Purchase[]
 }
 
 model User {
@@ -64,6 +71,7 @@ model User {
   refreshTokens          RefreshToken[]
   orders                 Order[]
   ingredientPriceHistory IngredientPriceHistory[]
+  purchases              Purchase[]
 }
 
 model UserRestaurant {
@@ -98,7 +106,8 @@ model Ingredient {
   description  String?
   unit         Unit
   costPrice    Float
-  supplier     String?
+  supplierId     String?
+  legacySupplier String?   @map("supplier")
   stock        Float     @default(0)
   minStock     Float     @default(0)
   expiryDate   DateTime?
@@ -107,8 +116,10 @@ model Ingredient {
   updatedAt    DateTime  @updatedAt
 
   restaurant   Restaurant             @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  supplier     Supplier?              @relation(fields: [supplierId], references: [id])
   recipeItems  RecipeItem[]
   priceHistory IngredientPriceHistory[]
+  purchases    Purchase[]
 
   @@unique([restaurantId, name])
 }
@@ -116,11 +127,13 @@ model Ingredient {
 model IngredientPriceHistory {
   id           String   @id @default(cuid())
   ingredientId String
+  supplierId   String?
   price        Float
   changedBy    String
   changedAt    DateTime @default(now())
 
   ingredient Ingredient @relation(fields: [ingredientId], references: [id], onDelete: Cascade)
+  supplier   Supplier?  @relation(fields: [supplierId], references: [id])
   user       User       @relation(fields: [changedBy], references: [id])
 }
 
@@ -201,4 +214,59 @@ model OrderItem {
 
   order   Order   @relation(fields: [orderId], references: [id], onDelete: Cascade)
   product Product @relation(fields: [productId], references: [id])
+}
+
+model Supplier {
+  id            String   @id @default(cuid())
+  restaurantId  String
+  name          String
+  contactName   String?
+  phone         String?
+  email         String?
+  document      String?
+  zipCode       String?
+  address       String?
+  addressNumber String?
+  complement    String?
+  neighborhood  String?
+  city          String?
+  state         String?
+  country       String   @default("Brasil")
+  notes         String?
+  isActive      Boolean  @default(true)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  restaurant   Restaurant               @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  ingredients  Ingredient[]
+  purchases    Purchase[]
+  priceHistory IngredientPriceHistory[]
+
+  @@unique([restaurantId, name])
+}
+
+model Purchase {
+  id            String         @id @default(cuid())
+  restaurantId  String
+  ingredientId  String
+  supplierId    String
+  quantity      Float
+  unit          Unit
+  unitPrice     Float
+  totalValue    Float
+  purchasedAt   DateTime
+  source        PurchaseSource @default(MANUAL)
+  invoiceNumber String?
+  externalRef   String?
+  notes         String?
+  createdBy     String
+  createdAt     DateTime       @default(now())
+
+  restaurant Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  ingredient Ingredient @relation(fields: [ingredientId], references: [id], onDelete: Cascade)
+  supplier   Supplier   @relation(fields: [supplierId], references: [id])
+  user       User       @relation(fields: [createdBy], references: [id])
+
+  @@unique([restaurantId, externalRef])
+  @@index([ingredientId, purchasedAt])
 }

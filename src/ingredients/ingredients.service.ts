@@ -32,7 +32,12 @@ export class IngredientsService {
   }
 
   async create(dto: CreateIngredientDto, _userId: string, restaurantId: string) {
-    return this.prisma.ingredient.create({ data: { ...dto, restaurantId } });
+    // The DTO still exposes the legacy `supplier` string; in the schema it now maps
+    // to the `legacySupplier` scalar (@map("supplier")) since `supplier` is a relation.
+    const { supplier, ...rest } = dto;
+    return this.prisma.ingredient.create({
+      data: { ...rest, legacySupplier: supplier, restaurantId },
+    });
   }
 
   async update(id: string, dto: UpdateIngredientDto, userId: string, restaurantId: string) {

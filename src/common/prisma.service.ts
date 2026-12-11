@@ -13,6 +13,8 @@ const TENANT_MODELS = new Set([
   'Order',
   'OrderItem',
   'RefreshToken',
+  'Supplier',
+  'Purchase',
 ]);
 
 function resolveDbPath(url: string): string {
