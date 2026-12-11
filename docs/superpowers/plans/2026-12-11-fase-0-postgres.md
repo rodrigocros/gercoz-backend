@@ -12,7 +12,7 @@
 
 ## Global Constraints
 
-- Postgres 16 em `localhost:5432`, banco `gercoz`, usuário/senha `gercoz`; banco de teste em `localhost:5433`, nome `gercoz_test`.
+- Postgres 16 em `localhost:5434`, banco `gercoz`, usuário/senha `gercoz`; banco de teste em `localhost:5435`, nome `gercoz_test`. (5432/5433 já estão ocupados pelo projeto `my-buh` nesta máquina.)
 - Prisma 7.8 com `@prisma/adapter-pg`; `better-sqlite3` e `@prisma/adapter-better-sqlite3` saem do projeto.
 - Não há migração de dados: o ambiente é de teste, a baseline nasce limpa.
 - `Decimal(12,4)` para massa, volume e dinheiro; `Decimal(10,6)` para fatores (fase seguinte).
@@ -41,7 +41,7 @@
 - Modify: `.env` (local, não versionado)
 
 **Interfaces:**
-- Produces: serviço `db` em `localhost:5432`, banco `gercoz`, usuário `gercoz`, senha `gercoz`; scripts `db:up`, `db:down`, `db:reset`.
+- Produces: serviço `db` em `localhost:5434`, banco `gercoz`, usuário `gercoz`, senha `gercoz`; scripts `db:up`, `db:down`, `db:reset`.
 
 - [ ] **Step 1: Criar `docker-compose.yml`**
 
@@ -54,7 +54,7 @@ services:
       POSTGRES_PASSWORD: gercoz
       POSTGRES_DB: gercoz
     ports:
-      - "5432:5432"
+      - "5434:5432"
     volumes:
       - gercoz_pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -70,7 +70,7 @@ volumes:
 - [ ] **Step 2: Criar `.env.example`**
 
 ```bash
-DATABASE_URL="postgresql://gercoz:gercoz@localhost:5432/gercoz?schema=public"
+DATABASE_URL="postgresql://gercoz:gercoz@localhost:5434/gercoz?schema=public"
 JWT_SECRET="change-me"
 ALLOWED_ORIGINS="http://localhost:3000"
 ```
@@ -80,7 +80,7 @@ ALLOWED_ORIGINS="http://localhost:3000"
 Trocar `DATABASE_URL` por:
 
 ```bash
-DATABASE_URL="postgresql://gercoz:gercoz@localhost:5432/gercoz?schema=public"
+DATABASE_URL="postgresql://gercoz:gercoz@localhost:5434/gercoz?schema=public"
 ```
 
 - [ ] **Step 4: Adicionar scripts ao `package.json`**
@@ -589,7 +589,7 @@ git commit -m "refactor(auth): remove dead tenant extension and test explicit sc
 - Modify: `package.json` (scripts e `dotenv-cli`)
 
 **Interfaces:**
-- Produces: scripts `test:db:up`, `test:db:migrate`, `test:e2e`; banco `gercoz_test` em `localhost:5433`.
+- Produces: scripts `test:db:up`, `test:db:migrate`, `test:e2e`; banco `gercoz_test` em `localhost:5435`.
 
 - [ ] **Step 1: Adicionar `db-test` ao compose**
 
@@ -601,7 +601,7 @@ git commit -m "refactor(auth): remove dead tenant extension and test explicit sc
       POSTGRES_PASSWORD: gercoz
       POSTGRES_DB: gercoz_test
     ports:
-      - "5433:5432"
+      - "5435:5432"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U gercoz -d gercoz_test"]
       interval: 5s
@@ -612,7 +612,7 @@ git commit -m "refactor(auth): remove dead tenant extension and test explicit sc
 - [ ] **Step 2: Criar `.env.test`**
 
 ```bash
-DATABASE_URL="postgresql://gercoz:gercoz@localhost:5433/gercoz_test?schema=public"
+DATABASE_URL="postgresql://gercoz:gercoz@localhost:5435/gercoz_test?schema=public"
 JWT_SECRET="test-secret"
 ALLOWED_ORIGINS="http://localhost:3000"
 ```
