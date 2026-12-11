@@ -120,6 +120,17 @@ export class IngredientsService {
     return updated;
   }
 
+  async getPriceHistory(id: string, restaurantId: string) {
+    const existing = await this.prisma.ingredient.findFirst({ where: { id, restaurantId } });
+    if (!existing) throw new NotFoundException(`Ingredient ${id} not found`);
+
+    return this.prisma.ingredientPriceHistory.findMany({
+      where: { ingredientId: id },
+      include: { supplier: true, user: true },
+      orderBy: { changedAt: 'desc' },
+    });
+  }
+
   async remove(id: string, restaurantId: string) {
     const existing = await this.prisma.ingredient.findFirst({ where: { id, restaurantId } });
     if (!existing) throw new NotFoundException(`Ingredient ${id} not found`);

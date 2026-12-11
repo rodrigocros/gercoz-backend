@@ -30,8 +30,7 @@ export class IngredientsController {
     @Param('id') id: string,
     @CurrentUser() user: { restaurantId: string },
   ) {
-    const ingredient = await this.ingredientsService.findOne(id, user.restaurantId);
-    return ingredient.priceHistory;
+    return this.ingredientsService.getPriceHistory(id, user.restaurantId);
   }
 
   @Get(':id')

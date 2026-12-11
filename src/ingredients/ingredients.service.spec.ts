@@ -14,7 +14,7 @@ const existingIngredient = {
 
 const mockPrisma = {
   ingredient: { findMany: jest.fn(), findFirst: jest.fn(), create: jest.fn(), update: jest.fn() },
-  ingredientPriceHistory: { create: jest.fn() },
+  ingredientPriceHistory: { create: jest.fn(), findMany: jest.fn() },
   supplier: { findFirst: jest.fn() },
   purchase: { count: jest.fn() },
 };
@@ -90,6 +90,51 @@ describe('IngredientsService', () => {
     it('lança NotFoundException ao não encontrar ingrediente', async () => {
       mockPrisma.ingredient.findFirst.mockResolvedValue(null);
       await expect(service.findOne('bad-id', 'rest-1')).rejects.toThrow(NotFoundException);
+    });
+  });
+
+  describe('getPriceHistory', () => {
+    it('retorna todo o histórico sem limite de registros', async () => {
+      const history = Array.from({ length: 12 }, (_, i) => ({
+        id: `h-${i}`,
+        ingredientId: 'ing-1',
+        supplierId: null,
+        price: 2.5 + i,
+        changedBy: 'user-1',
+        changedAt: new Date(),
+        supplier: null,
+        user: { id: 'user-1', name: 'User' },
+      }));
+      mockPrisma.ingredient.findFirst.mockResolvedValue(existingIngredient);
+      mockPrisma.ingredientPriceHistory.findMany.mockResolvedValue(history);
+      const result = await service.getPriceHistory('ing-1', 'rest-1');
+      expect(result).toHaveLength(12);
+      expect(mockPrisma.ingredientPriceHistory.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { ingredientId: 'ing-1' },
+          include: { supplier: true, user: true },
+          orderBy: { changedAt: 'desc' },
+        }),
+      );
+      expect(mockPrisma.ingredientPriceHistory.findMany.mock.calls[0][0]).not.toHaveProperty('take');
+    });
+
+    it('ordena desc e inclui supplier', async () => {
+      mockPrisma.ingredient.findFirst.mockResolvedValue(existingIngredient);
+      mockPrisma.ingredientPriceHistory.findMany.mockResolvedValue([]);
+      await service.getPriceHistory('ing-1', 'rest-1');
+      expect(mockPrisma.ingredientPriceHistory.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          include: { supplier: true, user: true },
+          orderBy: { changedAt: 'desc' },
+        }),
+      );
+    });
+
+    it('lança NotFoundException para ingrediente de outro restaurante sem consultar histórico', async () => {
+      mockPrisma.ingredient.findFirst.mockResolvedValue(null);
+      await expect(service.getPriceHistory('ing-1', 'rest-other')).rejects.toThrow(NotFoundException);
+      expect(mockPrisma.ingredientPriceHistory.findMany).not.toHaveBeenCalled();
     });
   });
 
