@@ -107,6 +107,8 @@ describe('OrdersService', () => {
       expect(emitted.subtotal).toBe(20);
       expect(emitted.discount).toBe(1.5);
       expect(emitted.total).toBe(18.5);
+      expect(emitted.items[0].unitPrice).toBe(10);
+      expect(typeof emitted.items[0].unitPrice).toBe('number');
     });
   });
 
@@ -136,6 +138,19 @@ describe('OrdersService', () => {
       await service.updateStatus('o1', OrderStatus.PREPARING, 'rest-1');
       const callData = mockPrisma.order.update.mock.calls[0][0].data;
       expect(callData).not.toHaveProperty('closedAt');
+    });
+
+    it('emite discount numérico no status_changed', async () => {
+      mockPrisma.order.findFirst.mockResolvedValue({ id: 'o1', status: OrderStatus.PREPARING });
+      mockPrisma.order.update.mockResolvedValue({
+        id: 'o1',
+        status: OrderStatus.DELIVERED,
+        discount: new Prisma.Decimal('1.50'),
+      });
+      await service.updateStatus('o1', OrderStatus.DELIVERED, 'rest-1');
+      const emitted = mockGateway.emitStatusChanged.mock.calls[0][1];
+      expect(emitted.discount).toBe(1.5);
+      expect(typeof emitted.discount).toBe('number');
     });
 
     it('throws NotFoundException when order not in restaurant', async () => {

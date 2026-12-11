@@ -3,6 +3,7 @@ import { PrismaService } from '../common/prisma.service';
 import { OrdersGateway } from './orders.gateway';
 import { CreateOrderDto } from './dto/create-order.dto';
 import { OrderStatus, OrderType } from '@prisma/client';
+import { convertDecimals } from '../common/decimal.interceptor';
 
 @Injectable()
 export class OrdersService {
@@ -110,7 +111,7 @@ export class OrdersService {
       where: { id },
       data: { status, ...(isTerminal ? { closedAt: new Date() } : {}) },
     });
-    this.gateway.emitStatusChanged(restaurantId, updated);
+    this.gateway.emitStatusChanged(restaurantId, convertDecimals(updated));
     return updated;
   }
 
