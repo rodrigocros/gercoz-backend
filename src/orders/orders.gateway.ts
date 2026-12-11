@@ -1,7 +1,8 @@
 import { WebSocketGateway, WebSocketServer } from '@nestjs/websockets';
 import { Server } from 'socket.io';
+import { getAllowedOrigins } from '../common/cors.config';
 
-@WebSocketGateway({ cors: { origin: 'http://localhost:3000', credentials: true } })
+@WebSocketGateway({ cors: { origin: getAllowedOrigins(), credentials: true } })
 export class OrdersGateway {
   @WebSocketServer()
   server: Server;
