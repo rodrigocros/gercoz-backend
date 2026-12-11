@@ -397,6 +397,10 @@ costPrice Decimal @db.Decimal(12, 4)
 
 `OrderItem.quantity` continua `Int`: é contagem de porções, não massa.
 
+No mesmo migration, aplicar `@db.Timestamptz(3)` em todos os campos `DateTime`
+do schema (`createdAt`, `updatedAt`, `expiresAt`, `expiryDate`, `purchasedAt`,
+`closedAt`): no Postgres eles passam a ser `timestamptz`, como o desenho exige.
+
 Run: `npx prisma migrate dev --name decimal_money_quantities`
 Expected: migração aplicada; se o CLI pedir reset por causa do ambiente de teste, aceitar e rodar `npx prisma db seed` em seguida.
 
@@ -582,7 +586,6 @@ git commit -m "refactor(auth): remove dead tenant extension and test explicit sc
 - Modify: `docker-compose.yml` (serviço `db-test`)
 - Create: `.env.test`
 - Create: `test/postgres.e2e-spec.ts`
-- Modify: `test/app.e2e-spec.ts`
 - Modify: `package.json` (scripts e `dotenv-cli`)
 
 **Interfaces:**
