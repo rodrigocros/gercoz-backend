@@ -1,17 +1,35 @@
 import {
+  BadRequestException,
   ConflictException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { Prisma, RevisionStatus } from '@prisma/client';
+import { Prisma, RevisionStatus, SheetItemKind } from '@prisma/client';
 import { PrismaService } from '../common/prisma.service';
+import { dimensionOf } from './calculation/units';
+import { CreateRevisionDto } from './dto/create-revision.dto';
 import { CreateTechnicalSheetDto } from './dto/create-technical-sheet.dto';
+import { RevisionContentDto, SheetItemDto } from './dto/revision-content.dto';
+import { UpdateRevisionDto } from './dto/update-revision.dto';
 import { UpdateTechnicalSheetDto } from './dto/update-technical-sheet.dto';
-import { RevisionContentDto } from './dto/revision-content.dto';
 
 @Injectable()
 export class TechnicalSheetsService {
   constructor(private readonly prisma: PrismaService) {}
+
+  private readonly revisionDetailInclude = {
+    items: {
+      orderBy: { sortOrder: 'asc' as const },
+      include: {
+        ingredient: true,
+        subrecipeRevision: {
+          include: { sheet: { select: { id: true, code: true, name: true } } },
+        },
+      },
+    },
+    steps: { orderBy: { sortOrder: 'asc' as const } },
+    allergens: true,
+  };
 
   async findAll(
     query: { isActive?: boolean; name?: string },
@@ -143,13 +161,149 @@ export class TechnicalSheetsService {
       throw new NotFoundException(`Technical sheet ${id} not found`);
   }
 
-  // Task 5 estende com itens/etapas/alergênicos e validação de subreceita;
-  // por ora grava apenas os campos escalares presentes no conteúdo.
+  async listRevisions(sheetId: string, restaurantId: string) {
+    const sheet = await this.prisma.technicalSheet.findFirst({
+      where: { id: sheetId, restaurantId },
+      select: { id: true },
+    });
+    if (!sheet)
+      throw new NotFoundException(`Technical sheet ${sheetId} not found`);
+
+    return this.prisma.technicalSheetRevision.findMany({
+      where: { sheetId },
+      orderBy: { revisionNumber: 'desc' },
+    });
+  }
+
+  async createRevision(
+    sheetId: string,
+    dto: CreateRevisionDto,
+    userId: string,
+    restaurantId: string,
+  ) {
+    return this.prisma.$transaction(async (tx) => {
+      const sheet = await tx.technicalSheet.findFirst({
+        where: { id: sheetId, restaurantId },
+        select: { id: true },
+      });
+      if (!sheet)
+        throw new NotFoundException(`Technical sheet ${sheetId} not found`);
+
+      const source = await tx.technicalSheetRevision.findFirst({
+        where: { sheetId, status: RevisionStatus.APPROVED },
+        orderBy: { revisionNumber: 'desc' },
+        include: {
+          items: { orderBy: { sortOrder: 'asc' } },
+          steps: { orderBy: { sortOrder: 'asc' } },
+          allergens: true,
+        },
+      });
+      if (!source)
+        throw new ConflictException('Não há revisão aprovada para copiar');
+
+      const created = await tx.technicalSheetRevision.create({
+        data: {
+          sheetId,
+          revisionNumber: source.revisionNumber + 1,
+          status: RevisionStatus.DRAFT,
+          createdBy: userId,
+          yieldWeight: source.yieldWeight,
+          yieldUnit: source.yieldUnit,
+          standardPortion: source.standardPortion,
+          portionUnit: source.portionUnit,
+          plannedPortions: source.plannedPortions,
+          leftoverPolicy: source.leftoverPolicy,
+          packagingCost: source.packagingCost,
+          otherCosts: source.otherCosts,
+          changeReason: source.changeReason,
+          notes: source.notes,
+          items: {
+            create: source.items.map((item) => ({
+              sortOrder: item.sortOrder,
+              kind: item.kind,
+              ingredientId: item.ingredientId,
+              subrecipeRevisionId: item.subrecipeRevisionId,
+              base: item.base,
+              quantity: item.quantity,
+              unit: item.unit,
+              fc: item.fc,
+              fco: item.fco,
+              notes: item.notes,
+            })),
+          },
+          steps: {
+            create: source.steps.map((step) => ({
+              sortOrder: step.sortOrder,
+              procedure: step.procedure,
+              parameter: step.parameter,
+              controlPoint: step.controlPoint,
+              criterion: step.criterion,
+              responsible: step.responsible,
+              equipment: step.equipment,
+              notes: step.notes,
+            })),
+          },
+          allergens: {
+            create: source.allergens.map((allergen) => ({
+              name: allergen.name,
+              sourceItemId: allergen.sourceItemId,
+              crossContaminationRisk: allergen.crossContaminationRisk,
+              notes: allergen.notes,
+            })),
+          },
+        },
+      });
+
+      await this.replaceRevisionContent(tx, created.id, dto, restaurantId);
+
+      return tx.technicalSheetRevision.findFirst({
+        where: { id: created.id, sheetId, sheet: { restaurantId } },
+        include: this.revisionDetailInclude,
+      });
+    });
+  }
+
+  async getRevision(sheetId: string, revisionId: string, restaurantId: string) {
+    const revision = await this.prisma.technicalSheetRevision.findFirst({
+      where: { id: revisionId, sheetId, sheet: { restaurantId } },
+      include: this.revisionDetailInclude,
+    });
+    if (!revision)
+      throw new NotFoundException(`Revision ${revisionId} not found`);
+
+    return revision;
+  }
+
+  async updateRevision(
+    sheetId: string,
+    revisionId: string,
+    dto: UpdateRevisionDto,
+    restaurantId: string,
+  ) {
+    return this.prisma.$transaction(async (tx) => {
+      const revision = await tx.technicalSheetRevision.findFirst({
+        where: { id: revisionId, sheetId, sheet: { restaurantId } },
+      });
+      if (!revision)
+        throw new NotFoundException(`Revision ${revisionId} not found`);
+      if (revision.status !== RevisionStatus.DRAFT)
+        throw new ConflictException(
+          'Apenas revisões em rascunho podem ser editadas',
+        );
+
+      await this.replaceRevisionContent(tx, revisionId, dto, restaurantId);
+
+      return tx.technicalSheetRevision.findFirst({
+        where: { id: revisionId, sheetId, sheet: { restaurantId } },
+        include: this.revisionDetailInclude,
+      });
+    });
+  }
+
   private async replaceRevisionContent(
     tx: Prisma.TransactionClient,
     revisionId: string,
     content: RevisionContentDto,
-    // eslint-disable-next-line @typescript-eslint/no-unused-vars -- usado na Task 5 para validar itens/subreceitas
     restaurantId: string,
   ) {
     const data: Prisma.TechnicalSheetRevisionUncheckedUpdateInput = {};
@@ -172,8 +326,151 @@ export class TechnicalSheetsService {
       }
     }
 
-    if (Object.keys(data).length === 0) return;
+    if (Object.keys(data).length > 0) {
+      await tx.technicalSheetRevision.update({
+        where: { id: revisionId },
+        data,
+      });
+    }
 
-    await tx.technicalSheetRevision.update({ where: { id: revisionId }, data });
+    if (content.items !== undefined) {
+      await tx.sheetItem.deleteMany({ where: { revisionId } });
+
+      const items: Prisma.SheetItemCreateManyInput[] = [];
+      for (const [index, item] of content.items.entries()) {
+        items.push(
+          await this.buildSheetItem(tx, revisionId, index, item, restaurantId),
+        );
+      }
+      await tx.sheetItem.createMany({ data: items });
+
+      await this.assertNoCycles(revisionId, tx);
+    }
+
+    if (content.steps !== undefined) {
+      await tx.sheetStep.deleteMany({ where: { revisionId } });
+      await tx.sheetStep.createMany({
+        data: content.steps.map((step, index) => ({
+          revisionId,
+          sortOrder: step.sortOrder ?? index,
+          procedure: step.procedure,
+          parameter: step.parameter ?? null,
+          controlPoint: step.controlPoint ?? null,
+          criterion: step.criterion ?? null,
+          responsible: step.responsible ?? null,
+          equipment: step.equipment ?? null,
+          notes: step.notes ?? null,
+        })),
+      });
+    }
+
+    if (content.allergens !== undefined) {
+      await tx.sheetAllergen.deleteMany({ where: { revisionId } });
+      await tx.sheetAllergen.createMany({
+        data: content.allergens.map((allergen) => ({
+          revisionId,
+          name: allergen.name,
+          sourceItemId: allergen.sourceItemId ?? null,
+          crossContaminationRisk: allergen.crossContaminationRisk ?? false,
+          notes: allergen.notes ?? null,
+        })),
+      });
+    }
+  }
+
+  private async buildSheetItem(
+    tx: Prisma.TransactionClient,
+    revisionId: string,
+    sortOrder: number,
+    item: SheetItemDto,
+    restaurantId: string,
+  ): Promise<Prisma.SheetItemCreateManyInput> {
+    if (!(item.quantity > 0))
+      throw new BadRequestException(
+        'Quantidade do item deve ser maior que zero',
+      );
+
+    if (item.kind === SheetItemKind.INGREDIENT) {
+      if (!item.ingredientId || item.subrecipeRevisionId)
+        throw new BadRequestException('Item de insumo inválido');
+
+      const ingredient = await tx.ingredient.findFirst({
+        where: { id: item.ingredientId, restaurantId },
+      });
+      if (!ingredient) throw new NotFoundException('Insumo não encontrado');
+      if (dimensionOf(item.unit) !== dimensionOf(ingredient.unit))
+        throw new BadRequestException('Unidade incompatível com o insumo');
+
+      return {
+        revisionId,
+        sortOrder,
+        kind: item.kind,
+        ingredientId: item.ingredientId,
+        subrecipeRevisionId: null,
+        base: item.base,
+        quantity: item.quantity,
+        unit: item.unit,
+        fc: item.fc ?? null,
+        fco: item.fco ?? null,
+        notes: item.notes ?? null,
+      };
+    }
+
+    if (!item.subrecipeRevisionId || item.ingredientId)
+      throw new BadRequestException('Item de subreceita inválido');
+    if (item.subrecipeRevisionId === revisionId)
+      throw new BadRequestException(
+        'Subreceita não pode referenciar a própria revisão',
+      );
+
+    const subrecipe = await tx.technicalSheetRevision.findFirst({
+      where: { id: item.subrecipeRevisionId, sheet: { restaurantId } },
+    });
+    if (!subrecipe) throw new NotFoundException('Subreceita não encontrada');
+    if (subrecipe.status !== RevisionStatus.APPROVED)
+      throw new BadRequestException('Subreceita precisa estar aprovada');
+    if (dimensionOf(item.unit) !== dimensionOf(subrecipe.yieldUnit))
+      throw new BadRequestException('Unidade incompatível com a subreceita');
+
+    return {
+      revisionId,
+      sortOrder,
+      kind: item.kind,
+      ingredientId: null,
+      subrecipeRevisionId: item.subrecipeRevisionId,
+      base: item.base,
+      quantity: item.quantity,
+      unit: item.unit,
+      fc: item.fc ?? null,
+      fco: item.fco ?? null,
+      notes: item.notes ?? null,
+    };
+  }
+
+  private async assertNoCycles(
+    revisionId: string,
+    tx: Prisma.TransactionClient,
+  ): Promise<void> {
+    const visited = new Set<string>();
+    const queue: string[] = [revisionId];
+
+    while (queue.length > 0) {
+      const current = queue.shift();
+      if (visited.has(current)) continue;
+      visited.add(current);
+
+      const items = await tx.sheetItem.findMany({
+        where: { revisionId: current, kind: SheetItemKind.SUBRECIPE },
+        select: { subrecipeRevisionId: true },
+      });
+
+      for (const item of items) {
+        const next = item.subrecipeRevisionId;
+        if (!next) continue;
+        if (next === revisionId)
+          throw new BadRequestException('Subreceita cria ciclo');
+        if (!visited.has(next)) queue.push(next);
+      }
+    }
   }
 }

@@ -15,7 +15,9 @@ import { UserRole } from '@prisma/client';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { RolesGuard } from '../auth/guards/roles.guard';
+import { CreateRevisionDto } from './dto/create-revision.dto';
 import { CreateTechnicalSheetDto } from './dto/create-technical-sheet.dto';
+import { UpdateRevisionDto } from './dto/update-revision.dto';
 import { UpdateTechnicalSheetDto } from './dto/update-technical-sheet.dto';
 import { TechnicalSheetsService } from './technical-sheets.service';
 
@@ -57,6 +59,57 @@ export class TechnicalSheetsController {
     return this.technicalSheetsService.create(
       dto,
       user.userId,
+      user.restaurantId,
+    );
+  }
+
+  @Get(':id/revisions')
+  async listRevisions(
+    @Param('id') id: string,
+    @CurrentUser() user: { restaurantId: string },
+  ) {
+    return this.technicalSheetsService.listRevisions(id, user.restaurantId);
+  }
+
+  @Post(':id/revisions')
+  @HttpCode(HttpStatus.CREATED)
+  async createRevision(
+    @Param('id') id: string,
+    @Body() dto: CreateRevisionDto,
+    @CurrentUser() user: { userId: string; restaurantId: string },
+  ) {
+    return this.technicalSheetsService.createRevision(
+      id,
+      dto,
+      user.userId,
+      user.restaurantId,
+    );
+  }
+
+  @Get(':id/revisions/:revisionId')
+  async getRevision(
+    @Param('id') id: string,
+    @Param('revisionId') revisionId: string,
+    @CurrentUser() user: { restaurantId: string },
+  ) {
+    return this.technicalSheetsService.getRevision(
+      id,
+      revisionId,
+      user.restaurantId,
+    );
+  }
+
+  @Patch(':id/revisions/:revisionId')
+  async updateRevision(
+    @Param('id') id: string,
+    @Param('revisionId') revisionId: string,
+    @Body() dto: UpdateRevisionDto,
+    @CurrentUser() user: { restaurantId: string },
+  ) {
+    return this.technicalSheetsService.updateRevision(
+      id,
+      revisionId,
+      dto,
       user.restaurantId,
     );
   }

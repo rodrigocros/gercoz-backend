@@ -1,13 +1,54 @@
 import {
+  IsArray,
+  IsBoolean,
   IsEnum,
   IsInt,
+  IsNotEmpty,
   IsNumber,
   IsOptional,
+  IsPositive,
   IsString,
   Min,
+  ValidateNested,
 } from 'class-validator';
-import { LeftoverPolicy, Unit } from '@prisma/client';
+import { Type } from 'class-transformer';
+import {
+  LeftoverPolicy,
+  MeasurementBase,
+  SheetItemKind,
+  Unit,
+} from '@prisma/client';
 import { ToNumber } from '../../common/to-number.transform';
+
+export class SheetItemDto {
+  @IsEnum(SheetItemKind) kind: SheetItemKind;
+  @IsOptional() @IsString() ingredientId?: string;
+  @IsOptional() @IsString() subrecipeRevisionId?: string;
+  @IsEnum(MeasurementBase) base: MeasurementBase;
+  @ToNumber() @IsNumber() @IsPositive() quantity: number;
+  @IsEnum(Unit) unit: Unit;
+  @IsOptional() @ToNumber() @IsNumber() @IsPositive() fc?: number;
+  @IsOptional() @ToNumber() @IsNumber() @IsPositive() fco?: number;
+  @IsOptional() @IsString() notes?: string;
+}
+
+export class SheetStepDto {
+  @IsOptional() @ToNumber() @IsInt() @Min(0) sortOrder?: number;
+  @IsString() @IsNotEmpty() procedure: string;
+  @IsOptional() @IsString() parameter?: string;
+  @IsOptional() @IsString() controlPoint?: string;
+  @IsOptional() @IsString() criterion?: string;
+  @IsOptional() @IsString() responsible?: string;
+  @IsOptional() @IsString() equipment?: string;
+  @IsOptional() @IsString() notes?: string;
+}
+
+export class SheetAllergenDto {
+  @IsString() @IsNotEmpty() name: string;
+  @IsOptional() @IsString() sourceItemId?: string;
+  @IsOptional() @IsBoolean() crossContaminationRisk?: boolean;
+  @IsOptional() @IsString() notes?: string;
+}
 
 export class RevisionContentDto {
   @IsOptional() @ToNumber() @IsNumber() @Min(0) yieldWeight?: number;
@@ -20,4 +61,22 @@ export class RevisionContentDto {
   @IsOptional() @ToNumber() @IsNumber() @Min(0) otherCosts?: number;
   @IsOptional() @IsString() changeReason?: string;
   @IsOptional() @IsString() notes?: string;
+
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => SheetItemDto)
+  items?: SheetItemDto[];
+
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => SheetStepDto)
+  steps?: SheetStepDto[];
+
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => SheetAllergenDto)
+  allergens?: SheetAllergenDto[];
 }
