@@ -51,15 +51,17 @@ export class IngredientsService {
   }
 
   async create(dto: CreateIngredientDto, _userId: string, restaurantId: string) {
-    if (dto.supplierId != null) {
+    const supplierId = dto.supplierId?.trim() || null;
+
+    if (supplierId) {
       const supplier = await this.prisma.supplier.findFirst({
-        where: { id: dto.supplierId, restaurantId },
+        where: { id: supplierId, restaurantId },
       });
       if (!supplier) throw new NotFoundException('Fornecedor não encontrado');
     }
 
     return this.prisma.ingredient.create({
-      data: { ...dto, restaurantId },
+      data: { ...dto, supplierId, restaurantId },
     });
   }
 
@@ -67,9 +69,12 @@ export class IngredientsService {
     const existing = await this.prisma.ingredient.findFirst({ where: { id, restaurantId } });
     if (!existing) throw new NotFoundException(`Ingredient ${id} not found`);
 
-    if ('supplierId' in dto && dto.supplierId != null) {
+    const supplierId =
+      'supplierId' in dto ? (dto.supplierId?.trim() || null) : existing.supplierId;
+
+    if ('supplierId' in dto && supplierId) {
       const supplier = await this.prisma.supplier.findFirst({
-        where: { id: dto.supplierId, restaurantId },
+        where: { id: supplierId, restaurantId },
       });
       if (!supplier) throw new NotFoundException('Fornecedor não encontrado');
     }
@@ -87,22 +92,20 @@ export class IngredientsService {
     const priceChanged =
       dtoAny.costPrice !== undefined && dtoAny.costPrice !== existing.costPrice;
     const supplierChanged =
-      'supplierId' in dto && dtoAny.supplierId !== existing.supplierId;
+      'supplierId' in dto && supplierId !== existing.supplierId;
 
     const updated = await this.prisma.ingredient.update({
       where: { id },
-      data: dto as any,
+      data: { ...dtoAny, supplierId },
     });
 
     if (priceChanged || supplierChanged) {
-      const supplierId =
-        ('supplierId' in dto ? dtoAny.supplierId : existing.supplierId) ?? null;
       await this.prisma.ingredientPriceHistory.create({
         data: {
           ingredientId: id,
           price: dtoAny.costPrice ?? existing.costPrice,
           changedBy: userId,
-          supplierId,
+          supplierId: supplierId ?? null,
         },
       });
 

@@ -131,6 +131,19 @@ describe('IngredientsService', () => {
       ).rejects.toThrow(NotFoundException);
       expect(mockPrisma.ingredient.create).not.toHaveBeenCalled();
     });
+
+    it('normaliza supplierId vazio para null sem validar fornecedor', async () => {
+      mockPrisma.ingredient.create.mockResolvedValue({ ...existingIngredient });
+      await service.create(
+        { name: 'Flour', unit: Unit.KG, costPrice: 2.5, supplierId: '' },
+        'user-1',
+        'rest-1',
+      );
+      expect(mockPrisma.supplier.findFirst).not.toHaveBeenCalled();
+      expect(mockPrisma.ingredient.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({ supplierId: null, restaurantId: 'rest-1' }),
+      });
+    });
   });
 
   describe('update', () => {
@@ -202,6 +215,21 @@ describe('IngredientsService', () => {
         service.update('ing-1', { supplierId: 'sup-x' }, 'user-1', 'rest-1'),
       ).rejects.toThrow(NotFoundException);
       expect(mockPrisma.ingredient.update).not.toHaveBeenCalled();
+    });
+
+    it('limpa vínculo com supplierId vazio sem retornar 404', async () => {
+      mockPrisma.ingredient.findFirst.mockResolvedValue({ ...existingIngredient, supplierId: 'sup-1' });
+      mockPrisma.ingredient.update.mockResolvedValue({ ...existingIngredient, supplierId: null });
+      mockPrisma.ingredientPriceHistory.create.mockResolvedValue({});
+      await service.update('ing-1', { supplierId: '' }, 'user-1', 'rest-1');
+      expect(mockPrisma.supplier.findFirst).not.toHaveBeenCalled();
+      expect(mockPrisma.ingredient.update).toHaveBeenCalledWith({
+        where: { id: 'ing-1' },
+        data: expect.objectContaining({ supplierId: null }),
+      });
+      expect(mockPrisma.ingredientPriceHistory.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({ supplierId: null }),
+      });
     });
   });
 
