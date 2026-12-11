@@ -6,6 +6,7 @@ import { CommonModule } from './common/common.module';
 import { AuthModule } from './auth/auth.module';
 import { RestaurantsModule } from './restaurants/restaurants.module';
 import { IngredientsModule } from './ingredients/ingredients.module';
+import { SuppliersModule } from './suppliers/suppliers.module';
 import { ProductsModule } from './products/products.module';
 import { CategoriesModule } from './categories/categories.module';
 import { MenuModule } from './menu/menu.module';
@@ -22,6 +23,7 @@ import { RolesGuard } from './auth/guards/roles.guard';
     AuthModule,
     RestaurantsModule,
     IngredientsModule,
+    SuppliersModule,
     ProductsModule,
     CategoriesModule,
     MenuModule,
