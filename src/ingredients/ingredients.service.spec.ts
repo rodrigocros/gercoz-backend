@@ -8,7 +8,7 @@ import { Unit } from '@prisma/client';
 const existingIngredient = {
   id: 'ing-1', restaurantId: 'rest-1', name: 'Flour',
   unit: Unit.KG, costPrice: 2.5, stock: 10, minStock: 2,
-  isActive: true, description: null, supplier: null,
+  isActive: true, description: null, supplierId: null,
   expiryDate: null, createdAt: new Date(), updatedAt: new Date(),
 };
 

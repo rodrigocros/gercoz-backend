@@ -5,6 +5,7 @@ import {
   UserRole,
   OrderType,
   OrderStatus,
+  PurchaseSource,
 } from '@prisma/client';
 import { PrismaBetterSqlite3 } from '@prisma/adapter-better-sqlite3';
 import * as bcrypt from 'bcryptjs';
@@ -51,24 +52,76 @@ async function seedRestaurantData(
     ),
   );
 
+  const supplierNames = [...new Set(config.ingredients.map((i) => i.supplier))];
+  const suppliers = await Promise.all(
+    supplierNames.map((name) =>
+      prisma.supplier.create({
+        data: {
+          restaurantId,
+          name,
+          contactName: name,
+          country: 'Brasil',
+          address: 'Rua das Indústrias, 100',
+          city: 'São Paulo',
+          state: 'SP',
+        },
+      }),
+    ),
+  );
+  const supplierByName = new Map(suppliers.map((s) => [s.name, s.id]));
+
   const ingredients = await Promise.all(
     config.ingredients.map((i) =>
       prisma.ingredient.create({
         data: {
           restaurantId,
           name: i.name, unit: i.unit, costPrice: i.costPrice,
-          supplier: i.supplier, stock: i.stock, minStock: i.minStock,
+          supplierId: supplierByName.get(i.supplier)!,
+          stock: i.stock, minStock: i.minStock,
         },
       }),
     ),
   );
 
   await Promise.all(
-    ingredients.map((ing) =>
+    ingredients.map((ing, idx) =>
       prisma.ingredientPriceHistory.create({
-        data: { ingredientId: ing.id, price: ing.costPrice, changedBy: adminId },
+        data: {
+          ingredientId: ing.id,
+          price: ing.costPrice,
+          changedBy: adminId,
+          supplierId: supplierByName.get(config.ingredients[idx].supplier),
+        },
       }),
     ),
+  );
+
+  // Compras históricas de exemplo (não somam ao estoque inicial).
+  const now = new Date();
+  await Promise.all(
+    ingredients.flatMap((ing, idx) => {
+      const def = config.ingredients[idx];
+      return Array.from({ length: 6 }, (_, m) => {
+        const purchasedAt = new Date(now);
+        purchasedAt.setMonth(purchasedAt.getMonth() - (m + 1));
+        const quantity = ((m * 3) % 10) + 1;
+        const unitPrice = Number((def.costPrice * (0.9 + (m % 4) * 0.07)).toFixed(2));
+        return prisma.purchase.create({
+          data: {
+            restaurantId,
+            ingredientId: ing.id,
+            supplierId: supplierByName.get(def.supplier)!,
+            quantity,
+            unit: def.unit,
+            unitPrice,
+            totalValue: Number((quantity * unitPrice).toFixed(2)),
+            purchasedAt,
+            source: PurchaseSource.MANUAL,
+            createdBy: adminId,
+          },
+        });
+      });
+    }),
   );
 
   const products: Array<{ id: string; salePrice: number }> = [];

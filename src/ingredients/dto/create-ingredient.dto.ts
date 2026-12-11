@@ -6,7 +6,7 @@ export class CreateIngredientDto {
   @IsOptional() @IsString() description?: string;
   @IsEnum(Unit) unit: Unit;
   @IsNumber() @Min(0) costPrice: number;
-  @IsOptional() @IsString() supplier?: string;
+  @IsOptional() @IsString() supplierId?: string;
   @IsOptional() @IsNumber() @Min(0) stock?: number;
   @IsOptional() @IsNumber() @Min(0) minStock?: number;
   @IsOptional() isActive?: boolean;

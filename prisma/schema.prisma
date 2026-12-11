@@ -107,7 +107,6 @@ model Ingredient {
   unit         Unit
   costPrice    Float
   supplierId     String?
-  legacySupplier String?   @map("supplier")
   stock        Float     @default(0)
   minStock     Float     @default(0)
   expiryDate   DateTime?
