@@ -112,6 +112,14 @@ describe('IngredientsService', () => {
       mockPrisma.ingredient.findFirst.mockResolvedValue(null);
       await expect(service.findOne('bad-id', 'rest-1')).rejects.toThrow(NotFoundException);
     });
+
+    it('não encontra ingrediente de outro restaurante', async () => {
+      mockPrisma.ingredient.findFirst.mockResolvedValue(null);
+      await expect(service.findOne('ing-1', 'rest-2')).rejects.toBeInstanceOf(NotFoundException);
+      expect(mockPrisma.ingredient.findFirst).toHaveBeenCalledWith(
+        expect.objectContaining({ where: expect.objectContaining({ id: 'ing-1', restaurantId: 'rest-2' }) }),
+      );
+    });
   });
 
   describe('getPriceHistory', () => {

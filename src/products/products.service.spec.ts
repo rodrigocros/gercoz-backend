@@ -103,6 +103,13 @@ describe('ProductsService', () => {
     });
   });
 
+  describe('findOne', () => {
+    it('não encontra produto de outro restaurante', async () => {
+      mockPrisma.product.findFirst.mockResolvedValue(null);
+      await expect(service.findOne('p1', 'rest-2')).rejects.toBeInstanceOf(NotFoundException);
+    });
+  });
+
   describe('update', () => {
     it('deletes and recreates recipe items when recipeItems is provided', async () => {
       const dto = { name: 'Updated', recipeItems: [{ ingredientId: 'ing-1', quantity: 1, unit: 'UN' }] };
