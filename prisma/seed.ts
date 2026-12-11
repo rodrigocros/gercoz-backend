@@ -1,6 +1,7 @@
 import 'dotenv/config';
 import {
   PrismaClient,
+  Prisma,
   Unit,
   UserRole,
   OrderType,
@@ -121,7 +122,7 @@ async function seedRestaurantData(
     }),
   );
 
-  const products: Array<{ id: string; salePrice: number }> = [];
+  const products: Array<{ id: string; salePrice: Prisma.Decimal }> = [];
   for (const p of config.products) {
     const product = await prisma.product.create({
       data: {

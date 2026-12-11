@@ -39,14 +39,14 @@ enum PurchaseSource {
 }
 
 model Restaurant {
-  id           String           @id @default(cuid())
+  id           String   @id @default(cuid())
   name         String
-  slug         String           @unique
+  slug         String   @unique
   phone        String?
   address      String?
-  isActive     Boolean          @default(true)
-  createdAt    DateTime         @default(now())
-  updatedAt    DateTime         @updatedAt
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt    DateTime @updatedAt @db.Timestamptz(3)
 
   members        UserRestaurant[]
   refreshTokens  RefreshToken[]
@@ -59,13 +59,13 @@ model Restaurant {
 }
 
 model User {
-  id            String           @id @default(cuid())
+  id            String   @id @default(cuid())
   name          String
-  email         String           @unique
+  email         String   @unique
   password      String
-  isActive      Boolean          @default(true)
-  createdAt     DateTime         @default(now())
-  updatedAt     DateTime         @updatedAt
+  isActive      Boolean  @default(true)
+  createdAt     DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt     DateTime @updatedAt @db.Timestamptz(3)
 
   restaurants            UserRestaurant[]
   refreshTokens          RefreshToken[]
@@ -75,14 +75,14 @@ model User {
 }
 
 model UserRestaurant {
-  id           String     @id @default(cuid())
+  id           String   @id @default(cuid())
   userId       String
   restaurantId String
   role         UserRole
 
   user         User       @relation(fields: [userId], references: [id], onDelete: Cascade)
   restaurant   Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
-  createdAt    DateTime   @default(now())
+  createdAt    DateTime   @default(now()) @db.Timestamptz(3)
 
   @@unique([userId, restaurantId])
 }
@@ -92,8 +92,8 @@ model RefreshToken {
   userId       String
   restaurantId String
   token        String   @unique
-  expiresAt    DateTime
-  createdAt    DateTime @default(now())
+  expiresAt    DateTime @db.Timestamptz(3)
+  createdAt    DateTime @default(now()) @db.Timestamptz(3)
 
   user         User       @relation(fields: [userId], references: [id], onDelete: Cascade)
   restaurant   Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
@@ -105,14 +105,14 @@ model Ingredient {
   name         String
   description  String?
   unit         Unit
-  costPrice    Float
-  supplierId     String?
-  stock        Float     @default(0)
-  minStock     Float     @default(0)
-  expiryDate   DateTime?
+  costPrice    Decimal   @db.Decimal(12, 4)
+  supplierId   String?
+  stock        Decimal   @default(0) @db.Decimal(12, 4)
+  minStock     Decimal   @default(0) @db.Decimal(12, 4)
+  expiryDate   DateTime? @db.Timestamptz(3)
   isActive     Boolean   @default(true)
-  createdAt    DateTime  @default(now())
-  updatedAt    DateTime  @updatedAt
+  createdAt    DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt    DateTime  @updatedAt @db.Timestamptz(3)
 
   restaurant   Restaurant             @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
   supplier     Supplier?              @relation(fields: [supplierId], references: [id])
@@ -127,9 +127,9 @@ model IngredientPriceHistory {
   id           String   @id @default(cuid())
   ingredientId String
   supplierId   String?
-  price        Float
+  price        Decimal  @db.Decimal(12, 4)
   changedBy    String
-  changedAt    DateTime @default(now())
+  changedAt    DateTime @default(now()) @db.Timestamptz(3)
 
   ingredient Ingredient @relation(fields: [ingredientId], references: [id], onDelete: Cascade)
   supplier   Supplier?  @relation(fields: [supplierId], references: [id])
@@ -155,11 +155,11 @@ model Product {
   categoryId      String?
   name            String
   description     String?
-  salePrice       Float
+  salePrice       Decimal  @db.Decimal(12, 4)
   preparationTime Int      @default(15)
   isActive        Boolean  @default(true)
-  createdAt       DateTime @default(now())
-  updatedAt       DateTime @updatedAt
+  createdAt       DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt       DateTime @updatedAt @db.Timestamptz(3)
 
   restaurant  Restaurant  @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
   category    Category?   @relation(fields: [categoryId], references: [id])
@@ -170,10 +170,10 @@ model Product {
 }
 
 model RecipeItem {
-  id           String @id @default(cuid())
+  id           String  @id @default(cuid())
   productId    String
   ingredientId String
-  quantity     Float
+  quantity     Decimal @db.Decimal(12, 4)
   unit         Unit
 
   product    Product    @relation(fields: [productId], references: [id], onDelete: Cascade)
@@ -190,11 +190,11 @@ model Order {
   tableNumber  Int?
   status       OrderStatus @default(PENDING)
   notes        String?
-  discount     Float       @default(0)
+  discount     Decimal     @default(0) @db.Decimal(12, 4)
   createdBy    String
-  createdAt    DateTime    @default(now())
-  updatedAt    DateTime    @updatedAt
-  closedAt     DateTime?
+  createdAt    DateTime    @default(now()) @db.Timestamptz(3)
+  updatedAt    DateTime    @updatedAt @db.Timestamptz(3)
+  closedAt     DateTime?   @db.Timestamptz(3)
 
   restaurant Restaurant  @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
   user       User        @relation(fields: [createdBy], references: [id])
@@ -208,7 +208,7 @@ model OrderItem {
   orderId   String
   productId String
   quantity  Int
-  unitPrice Float
+  unitPrice Decimal @db.Decimal(12, 4)
   notes     String?
 
   order   Order   @relation(fields: [orderId], references: [id], onDelete: Cascade)
@@ -233,8 +233,8 @@ model Supplier {
   country       String   @default("Brasil")
   notes         String?
   isActive      Boolean  @default(true)
-  createdAt     DateTime @default(now())
-  updatedAt     DateTime @updatedAt
+  createdAt     DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt     DateTime @updatedAt @db.Timestamptz(3)
 
   restaurant   Restaurant               @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
   ingredients  Ingredient[]
@@ -249,17 +249,17 @@ model Purchase {
   restaurantId  String
   ingredientId  String
   supplierId    String
-  quantity      Float
+  quantity      Decimal        @db.Decimal(12, 4)
   unit          Unit
-  unitPrice     Float
-  totalValue    Float
-  purchasedAt   DateTime
+  unitPrice     Decimal        @db.Decimal(12, 4)
+  totalValue    Decimal        @db.Decimal(12, 4)
+  purchasedAt   DateTime       @db.Timestamptz(3)
   source        PurchaseSource @default(MANUAL)
   invoiceNumber String?
   externalRef   String?
   notes         String?
   createdBy     String
-  createdAt     DateTime       @default(now())
+  createdAt     DateTime       @default(now()) @db.Timestamptz(3)
 
   restaurant Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
   ingredient Ingredient @relation(fields: [ingredientId], references: [id], onDelete: Cascade)

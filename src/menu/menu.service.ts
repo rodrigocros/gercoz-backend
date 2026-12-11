@@ -19,7 +19,7 @@ export class MenuService {
       description: p.description,
       categoryId: p.categoryId,
       categoryName: p.category?.name ?? 'Sem Categoria',
-      salePrice: p.salePrice,
+      salePrice: Number(p.salePrice),
       preparationTime: p.preparationTime,
       isActive: p.isActive,
     }));
@@ -40,7 +40,7 @@ export class MenuService {
       products: products.map((p) => ({
         id: p.id, name: p.name, description: p.description,
         categoryId: p.categoryId, categoryName: catName,
-        salePrice: p.salePrice, preparationTime: p.preparationTime, isActive: p.isActive,
+        salePrice: Number(p.salePrice), preparationTime: p.preparationTime, isActive: p.isActive,
       })),
     };
   }

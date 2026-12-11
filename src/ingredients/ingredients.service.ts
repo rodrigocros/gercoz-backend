@@ -18,7 +18,7 @@ export class IngredientsService {
       where: {
         restaurantId,
         ...(query.isActive !== undefined ? { isActive: query.isActive } : {}),
-        ...(query.name ? { name: { contains: query.name } } : {}),
+        ...(query.name ? { name: { contains: query.name, mode: 'insensitive' } } : {}),
       },
       orderBy: { name: 'asc' },
       include: {
@@ -92,7 +92,8 @@ export class IngredientsService {
 
     const dtoAny = dto as any;
     const priceChanged =
-      dtoAny.costPrice !== undefined && dtoAny.costPrice !== existing.costPrice;
+      dtoAny.costPrice !== undefined &&
+      Number(dtoAny.costPrice) !== Number(existing.costPrice);
     const supplierChanged =
       'supplierId' in dto && supplierId !== existing.supplierId;
 
@@ -203,7 +204,7 @@ export class IngredientsService {
       });
       if (!ingredient) throw new NotFoundException(`Ingredient ${ingredientId} not found`);
 
-      if (ingredient.stock < purchase.quantity) {
+      if (Number(ingredient.stock) < Number(purchase.quantity)) {
         throw new ConflictException('Estoque insuficiente para estornar a compra');
       }
 

@@ -1,4 +1,5 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { PrismaService } from '../common/prisma.service';
 import { CreateProductDto } from './dto/create-product.dto';
 import { UpdateProductDto } from './dto/update-product.dto';
@@ -29,7 +30,7 @@ export class ProductsService {
     });
     if (!product) throw new NotFoundException(`Product ${productId} not found`);
     return product.recipeItems.reduce(
-      (sum, item) => sum + item.quantity * item.ingredient.costPrice,
+      (sum, item) => sum + Number(item.quantity) * Number(item.ingredient.costPrice),
       0,
     );
   }
@@ -39,17 +40,18 @@ export class ProductsService {
     name: string;
     description?: string | null;
     categoryId?: string | null;
-    salePrice: number;
+    salePrice: Prisma.Decimal | number;
     preparationTime: number;
     category?: { name: string } | null;
-    recipeItems: { ingredientId: string; quantity: number; unit: string; ingredient: { costPrice: number } }[];
+    recipeItems: { ingredientId: string; quantity: Prisma.Decimal | number; unit: string; ingredient: { costPrice: Prisma.Decimal | number } }[];
   }): ProductMetrics {
     const costPrice = product.recipeItems.reduce(
-      (sum, item) => sum + item.quantity * item.ingredient.costPrice,
+      (sum, item) => sum + Number(item.quantity) * Number(item.ingredient.costPrice),
       0,
     );
-    const margin = product.salePrice - costPrice;
-    const marginPct = product.salePrice > 0 ? (margin / product.salePrice) * 100 : 0;
+    const salePrice = Number(product.salePrice);
+    const margin = salePrice - costPrice;
+    const marginPct = salePrice > 0 ? (margin / salePrice) * 100 : 0;
     const roi = costPrice > 0 ? (margin / costPrice) * 100 : 0;
     return {
       id: product.id,
@@ -58,14 +60,14 @@ export class ProductsService {
       categoryId: product.categoryId ?? undefined,
       categoryName: product.category?.name ?? 'Sem Categoria',
       costPrice,
-      salePrice: product.salePrice,
+      salePrice,
       preparationTime: product.preparationTime,
       margin,
       marginPct,
       roi,
       recipeItems: product.recipeItems.map((item) => ({
         ingredientId: item.ingredientId,
-        quantity: item.quantity,
+        quantity: Number(item.quantity),
         unit: item.unit,
       })),
     };
@@ -97,14 +99,15 @@ export class ProductsService {
     if (!product) throw new NotFoundException(`Product ${id} not found`);
 
     const ingredients = product.recipeItems.map((item) => {
-      const unitCost = item.ingredient.costPrice;
-      const partialCost = item.quantity * unitCost;
-      return { name: item.ingredient.name, quantity: item.quantity, unit: item.unit, unitCost, partialCost };
+      const unitCost = Number(item.ingredient.costPrice);
+      const partialCost = Number(item.quantity) * unitCost;
+      return { name: item.ingredient.name, quantity: Number(item.quantity), unit: item.unit, unitCost, partialCost };
     });
 
     const totalCost = ingredients.reduce((s, i) => s + i.partialCost, 0);
-    const margin = product.salePrice - totalCost;
-    const marginPct = product.salePrice > 0 ? (margin / product.salePrice) * 100 : 0;
+    const salePrice = Number(product.salePrice);
+    const margin = salePrice - totalCost;
+    const marginPct = salePrice > 0 ? (margin / salePrice) * 100 : 0;
     const roi = totalCost > 0 ? (margin / totalCost) * 100 : 0;
 
     return {
@@ -114,7 +117,7 @@ export class ProductsService {
       description: product.description,
       ingredients,
       totalCost,
-      salePrice: product.salePrice,
+      salePrice,
       margin,
       marginPct,
       roi,

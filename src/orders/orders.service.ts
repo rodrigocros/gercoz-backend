@@ -50,7 +50,7 @@ export class OrdersService {
       });
     });
 
-    this.gateway.emitOrderCreated(restaurantId, order);
+    this.gateway.emitOrderCreated(restaurantId, this.mapOrder(order));
     return order;
   }
 
@@ -60,11 +60,11 @@ export class OrdersService {
       productId: item.productId,
       name: item.product?.name ?? '',
       quantity: item.quantity,
-      unitPrice: item.unitPrice,
+      unitPrice: Number(item.unitPrice),
       notes: item.notes,
     }));
     const subtotal = items.reduce((s: number, i: any) => s + i.unitPrice * i.quantity, 0);
-    const discount = order.discount ?? 0;
+    const discount = Number(order.discount ?? 0);
     return {
       id: order.id,
       orderNumber: order.orderNumber,
