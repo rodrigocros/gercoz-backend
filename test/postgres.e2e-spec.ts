@@ -25,4 +25,9 @@ describe('Postgres (e2e)', () => {
     expect(Number(rows[0].one)).toBe(1);
     await expect(prisma.ingredient.count()).resolves.toBeGreaterThanOrEqual(0);
   });
+
+  it('usa o banco de teste isolado gercoz_test', async () => {
+    const rows = await prisma.$queryRaw<{ current_database: string }[]>`SELECT current_database()`;
+    expect(rows[0].current_database).toBe('gercoz_test');
+  });
 });

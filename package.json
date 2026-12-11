@@ -21,7 +21,7 @@
     "test:cov": "jest --coverage",
     "test:debug": "node --inspect-brk -r tsconfig-paths/register -r ts-node/register node_modules/.bin/jest --runInBand",
     "test:db:up": "docker compose up -d --wait db-test",
-    "test:db:migrate": "dotenv -e .env.test -- prisma migrate deploy",
+    "test:db:migrate": "dotenv -e .env.test -- prisma migrate deploy && dotenv -e .env.test -- prisma db seed",
     "test:e2e": "npm run test:db:up && npm run test:db:migrate && dotenv -e .env.test -- jest --config ./test/jest-e2e.json --runInBand"
   },
   "dependencies": {
@@ -77,9 +77,6 @@
     "tsconfig-paths": "^4.2.0",
     "typescript": "^5.7.3",
     "typescript-eslint": "^8.20.0"
-  },
-  "prisma": {
-    "seed": "ts-node --compiler-options {\"module\":\"CommonJS\"} prisma/seed.ts"
   },
   "jest": {
     "moduleFileExtensions": [
