@@ -4,9 +4,14 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { Prisma, RevisionStatus, SheetItemKind } from '@prisma/client';
+import {
+  MeasurementBase,
+  Prisma,
+  RevisionStatus,
+  SheetItemKind,
+} from '@prisma/client';
 import { PrismaService } from '../common/prisma.service';
-import { dimensionOf } from './calculation/units';
+import { convertQuantity, dimensionOf } from './calculation/units';
 import { CreateRevisionDto } from './dto/create-revision.dto';
 import { CreateTechnicalSheetDto } from './dto/create-technical-sheet.dto';
 import { RevisionContentDto, SheetItemDto } from './dto/revision-content.dto';
@@ -307,6 +312,134 @@ export class TechnicalSheetsService {
         include: this.revisionDetailInclude,
       });
     });
+  }
+
+  async submitRevision(
+    sheetId: string,
+    revisionId: string,
+    restaurantId: string,
+  ) {
+    return this.prisma.$transaction(async (tx) => {
+      const revision = await tx.technicalSheetRevision.findFirst({
+        where: { id: revisionId, sheetId, sheet: { restaurantId } },
+      });
+      if (!revision)
+        throw new NotFoundException(`Revision ${revisionId} not found`);
+      if (revision.status !== RevisionStatus.DRAFT)
+        throw new ConflictException(
+          'Apenas revisões em rascunho podem ser enviadas para revisão',
+        );
+
+      await tx.technicalSheetRevision.update({
+        where: { id: revisionId },
+        data: { status: RevisionStatus.IN_REVIEW },
+      });
+
+      return tx.technicalSheetRevision.findFirst({
+        where: { id: revisionId, sheetId, sheet: { restaurantId } },
+        include: this.revisionDetailInclude,
+      });
+    });
+  }
+
+  async approveRevision(
+    sheetId: string,
+    revisionId: string,
+    userId: string,
+    restaurantId: string,
+  ) {
+    return this.prisma.$transaction(async (tx) => {
+      const revision = await tx.technicalSheetRevision.findFirst({
+        where: { id: revisionId, sheetId, sheet: { restaurantId } },
+        include: { items: true },
+      });
+      if (!revision)
+        throw new NotFoundException(`Revision ${revisionId} not found`);
+      if (revision.status !== RevisionStatus.IN_REVIEW)
+        throw new ConflictException(
+          'Apenas revisões enviadas para revisão podem ser aprovadas',
+        );
+
+      this.assertApprovable(revision);
+      await this.assertNoCycles(revisionId, tx);
+
+      const now = new Date();
+      const plannedPortions =
+        revision.plannedPortions ??
+        Math.floor(
+          convertQuantity(
+            Number(revision.yieldWeight),
+            revision.yieldUnit,
+            revision.portionUnit,
+          ) / Number(revision.standardPortion),
+        );
+
+      // Aprovação é exclusiva por ficha: a aprovada anterior deixa de valer
+      // no mesmo instante em que a nova passa a valer.
+      await tx.technicalSheetRevision.updateMany({
+        where: {
+          sheetId,
+          status: RevisionStatus.APPROVED,
+          id: { not: revisionId },
+          supersededAt: null,
+        },
+        data: { supersededAt: now },
+      });
+
+      await tx.technicalSheetRevision.update({
+        where: { id: revisionId },
+        data: {
+          status: RevisionStatus.APPROVED,
+          approvedBy: userId,
+          approvedAt: now,
+          validFrom: now,
+          supersededAt: null,
+          plannedPortions,
+        },
+      });
+
+      await tx.auditLog.create({
+        data: {
+          restaurantId,
+          userId,
+          entity: 'TechnicalSheetRevision',
+          entityId: revisionId,
+          action: 'APPROVE',
+          before: { status: 'IN_REVIEW' },
+          after: { status: 'APPROVED' },
+        },
+      });
+
+      return tx.technicalSheetRevision.findFirst({
+        where: { id: revisionId, sheetId, sheet: { restaurantId } },
+        include: this.revisionDetailInclude,
+      });
+    });
+  }
+
+  private assertApprovable(
+    revision: Prisma.TechnicalSheetRevisionGetPayload<{
+      include: { items: true };
+    }>,
+  ): void {
+    if (revision.items.length === 0)
+      throw new BadRequestException('Revisão precisa ter ao menos um item');
+    if (!(Number(revision.yieldWeight) > 0))
+      throw new BadRequestException('Rendimento deve ser maior que zero');
+    if (!(Number(revision.standardPortion) > 0))
+      throw new BadRequestException('Porção padrão deve ser maior que zero');
+
+    for (const item of revision.items) {
+      if (item.base === MeasurementBase.PL && item.fc == null)
+        throw new BadRequestException('Item PL exige fc para ser aprovado');
+      if (
+        item.base === MeasurementBase.PC &&
+        (item.fc == null || item.fco == null)
+      )
+        throw new BadRequestException(
+          'Item PC exige fc e fco para ser aprovado',
+        );
+    }
   }
 
   private async replaceRevisionContent(

@@ -114,6 +114,35 @@ export class TechnicalSheetsController {
     );
   }
 
+  @Post(':id/revisions/:revisionId/submit')
+  @HttpCode(HttpStatus.OK)
+  async submitRevision(
+    @Param('id') id: string,
+    @Param('revisionId') revisionId: string,
+    @CurrentUser() user: { restaurantId: string },
+  ) {
+    return this.technicalSheetsService.submitRevision(
+      id,
+      revisionId,
+      user.restaurantId,
+    );
+  }
+
+  @Post(':id/revisions/:revisionId/approve')
+  @HttpCode(HttpStatus.OK)
+  async approveRevision(
+    @Param('id') id: string,
+    @Param('revisionId') revisionId: string,
+    @CurrentUser() user: { userId: string; restaurantId: string },
+  ) {
+    return this.technicalSheetsService.approveRevision(
+      id,
+      revisionId,
+      user.userId,
+      user.restaurantId,
+    );
+  }
+
   @Patch(':id')
   async update(
     @Param('id') id: string,

@@ -1,0 +1,476 @@
+import { Test, TestingModule } from '@nestjs/testing';
+import {
+  BadRequestException,
+  ConflictException,
+  NotFoundException,
+} from '@nestjs/common';
+import {
+  LeftoverPolicy,
+  MeasurementBase,
+  RevisionStatus,
+  SheetItemKind,
+  Unit,
+} from '@prisma/client';
+import { TechnicalSheetsService } from './technical-sheets.service';
+import { PrismaService } from '../common/prisma.service';
+
+const plItemFixture = {
+  id: 'item-pl',
+  revisionId: 'rev-2',
+  sortOrder: 0,
+  kind: SheetItemKind.INGREDIENT,
+  ingredientId: 'ing-1',
+  subrecipeRevisionId: null,
+  base: MeasurementBase.PL,
+  quantity: 2,
+  unit: Unit.KG,
+  fc: 1.1,
+  fco: null,
+  notes: null,
+};
+
+const pcItemFixture = {
+  id: 'item-pc',
+  revisionId: 'rev-2',
+  sortOrder: 1,
+  kind: SheetItemKind.INGREDIENT,
+  ingredientId: 'ing-2',
+  subrecipeRevisionId: null,
+  base: MeasurementBase.PC,
+  quantity: 1,
+  unit: Unit.KG,
+  fc: 1.1,
+  fco: 0.72,
+  notes: null,
+};
+
+const pbItemFixture = {
+  id: 'item-pb',
+  revisionId: 'rev-2',
+  sortOrder: 2,
+  kind: SheetItemKind.INGREDIENT,
+  ingredientId: 'ing-3',
+  subrecipeRevisionId: null,
+  base: MeasurementBase.PB,
+  quantity: 0.5,
+  unit: Unit.KG,
+  fc: null,
+  fco: null,
+  notes: null,
+};
+
+const revisionFixture = {
+  id: 'rev-2',
+  sheetId: 'sheet-1',
+  revisionNumber: 2,
+  status: RevisionStatus.IN_REVIEW,
+  yieldWeight: 3.6,
+  yieldUnit: Unit.KG,
+  standardPortion: 150,
+  portionUnit: Unit.G,
+  plannedPortions: null,
+  leftoverPolicy: LeftoverPolicy.ALL_TO_PORTIONS,
+  packagingCost: null,
+  otherCosts: null,
+  changeReason: 'Versão inicial',
+  notes: null,
+  createdBy: 'user-1',
+  approvedBy: null,
+  approvedAt: null,
+  validFrom: null,
+  supersededAt: null,
+  createdAt: new Date('2026-01-01'),
+  updatedAt: new Date('2026-01-01'),
+};
+
+const inReviewRevision = {
+  ...revisionFixture,
+  items: [plItemFixture, pcItemFixture, pbItemFixture],
+};
+
+const approvedRevision = {
+  ...revisionFixture,
+  status: RevisionStatus.APPROVED,
+  plannedPortions: 24,
+  approvedBy: 'user-9',
+  approvedAt: new Date('2026-01-02'),
+  validFrom: new Date('2026-01-02'),
+  items: [plItemFixture, pcItemFixture, pbItemFixture],
+};
+
+const draftRevision = {
+  ...revisionFixture,
+  id: 'rev-1',
+  revisionNumber: 1,
+  status: RevisionStatus.DRAFT,
+  items: [plItemFixture, pcItemFixture, pbItemFixture],
+};
+
+const mockPrisma = {
+  technicalSheetRevision: {
+    findFirst: jest.fn(),
+    update: jest.fn(),
+    updateMany: jest.fn(),
+  },
+  sheetItem: {
+    findMany: jest.fn(),
+    deleteMany: jest.fn(),
+    createMany: jest.fn(),
+  },
+  auditLog: { create: jest.fn() },
+  $transaction: jest.fn(),
+};
+
+describe('TechnicalSheetsService — envio e aprovação', () => {
+  let service: TechnicalSheetsService;
+
+  beforeEach(async () => {
+    jest.resetAllMocks();
+    mockPrisma.$transaction.mockImplementation(async (cb: any) =>
+      cb(mockPrisma),
+    );
+    mockPrisma.sheetItem.findMany.mockResolvedValue([]);
+    mockPrisma.technicalSheetRevision.updateMany.mockResolvedValue({
+      count: 0,
+    });
+    mockPrisma.auditLog.create.mockResolvedValue({ id: 'audit-1' });
+
+    const module: TestingModule = await Test.createTestingModule({
+      providers: [
+        TechnicalSheetsService,
+        { provide: PrismaService, useValue: mockPrisma },
+      ],
+    }).compile();
+    service = module.get<TechnicalSheetsService>(TechnicalSheetsService);
+  });
+
+  describe('submitRevision', () => {
+    it('leva uma revisão DRAFT para IN_REVIEW e devolve o detalhe atualizado', async () => {
+      const submitted = { ...draftRevision, status: RevisionStatus.IN_REVIEW };
+      mockPrisma.technicalSheetRevision.findFirst
+        .mockResolvedValueOnce(draftRevision)
+        .mockResolvedValueOnce(submitted);
+      mockPrisma.technicalSheetRevision.update.mockResolvedValue(submitted);
+
+      const result = await service.submitRevision('sheet-1', 'rev-1', 'rest-1');
+
+      expect(
+        mockPrisma.technicalSheetRevision.findFirst,
+      ).toHaveBeenNthCalledWith(1, {
+        where: {
+          id: 'rev-1',
+          sheetId: 'sheet-1',
+          sheet: { restaurantId: 'rest-1' },
+        },
+      });
+      expect(mockPrisma.technicalSheetRevision.update).toHaveBeenCalledWith({
+        where: { id: 'rev-1' },
+        data: { status: RevisionStatus.IN_REVIEW },
+      });
+      expect(result).toEqual(submitted);
+    });
+
+    it('lança ConflictException para revisão já aprovada', async () => {
+      mockPrisma.technicalSheetRevision.findFirst.mockResolvedValue(
+        approvedRevision,
+      );
+
+      await expect(
+        service.submitRevision('sheet-1', 'rev-2', 'rest-1'),
+      ).rejects.toThrow(ConflictException);
+
+      expect(mockPrisma.technicalSheetRevision.update).not.toHaveBeenCalled();
+    });
+
+    it('lança ConflictException para revisão já em revisão', async () => {
+      mockPrisma.technicalSheetRevision.findFirst.mockResolvedValue(
+        inReviewRevision,
+      );
+
+      await expect(
+        service.submitRevision('sheet-1', 'rev-2', 'rest-1'),
+      ).rejects.toThrow(ConflictException);
+
+      expect(mockPrisma.technicalSheetRevision.update).not.toHaveBeenCalled();
+    });
+
+    it('lança NotFoundException para revisão de outro restaurante', async () => {
+      mockPrisma.technicalSheetRevision.findFirst.mockResolvedValue(null);
+
+      await expect(
+        service.submitRevision('sheet-1', 'rev-1', 'rest-2'),
+      ).rejects.toThrow(NotFoundException);
+
+      expect(mockPrisma.technicalSheetRevision.update).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('approveRevision', () => {
+    it('aprova uma revisão IN_REVIEW gravando approvedAt, approvedBy, validFrom e supersededAt null', async () => {
+      mockPrisma.technicalSheetRevision.findFirst
+        .mockResolvedValueOnce(inReviewRevision)
+        .mockResolvedValueOnce(approvedRevision);
+      mockPrisma.technicalSheetRevision.update.mockResolvedValue(
+        approvedRevision,
+      );
+
+      const result = await service.approveRevision(
+        'sheet-1',
+        'rev-2',
+        'user-9',
+        'rest-1',
+      );
+
+      expect(
+        mockPrisma.technicalSheetRevision.findFirst,
+      ).toHaveBeenNthCalledWith(1, {
+        where: {
+          id: 'rev-2',
+          sheetId: 'sheet-1',
+          sheet: { restaurantId: 'rest-1' },
+        },
+        include: { items: true },
+      });
+
+      const updateArg =
+        mockPrisma.technicalSheetRevision.update.mock.calls[0][0];
+      expect(updateArg.where).toEqual({ id: 'rev-2' });
+      expect(updateArg.data).toEqual(
+        expect.objectContaining({
+          status: RevisionStatus.APPROVED,
+          approvedBy: 'user-9',
+          supersededAt: null,
+        }),
+      );
+      expect(updateArg.data.approvedAt).toBeInstanceOf(Date);
+      expect(updateArg.data.validFrom).toBe(updateArg.data.approvedAt);
+      expect(result).toEqual(approvedRevision);
+    });
+
+    it('supersede a aprovação anterior da mesma ficha com o mesmo instante', async () => {
+      mockPrisma.technicalSheetRevision.findFirst
+        .mockResolvedValueOnce(inReviewRevision)
+        .mockResolvedValueOnce(approvedRevision);
+      mockPrisma.technicalSheetRevision.update.mockResolvedValue(
+        approvedRevision,
+      );
+      mockPrisma.technicalSheetRevision.updateMany.mockResolvedValue({
+        count: 1,
+      });
+
+      await service.approveRevision('sheet-1', 'rev-2', 'user-9', 'rest-1');
+
+      const approvedAt =
+        mockPrisma.technicalSheetRevision.update.mock.calls[0][0].data
+          .approvedAt;
+      expect(mockPrisma.technicalSheetRevision.updateMany).toHaveBeenCalledWith(
+        {
+          where: {
+            sheetId: 'sheet-1',
+            status: RevisionStatus.APPROVED,
+            id: { not: 'rev-2' },
+            supersededAt: null,
+          },
+          data: { supersededAt: approvedAt },
+        },
+      );
+      expect(
+        mockPrisma.technicalSheetRevision.updateMany.mock
+          .invocationCallOrder[0],
+      ).toBeLessThan(
+        mockPrisma.technicalSheetRevision.update.mock.invocationCallOrder[0],
+      );
+    });
+
+    it('grava um AuditLog da aprovação', async () => {
+      mockPrisma.technicalSheetRevision.findFirst
+        .mockResolvedValueOnce(inReviewRevision)
+        .mockResolvedValueOnce(approvedRevision);
+      mockPrisma.technicalSheetRevision.update.mockResolvedValue(
+        approvedRevision,
+      );
+
+      await service.approveRevision('sheet-1', 'rev-2', 'user-9', 'rest-1');
+
+      expect(mockPrisma.auditLog.create).toHaveBeenCalledWith({
+        data: {
+          restaurantId: 'rest-1',
+          userId: 'user-9',
+          entity: 'TechnicalSheetRevision',
+          entityId: 'rev-2',
+          action: 'APPROVE',
+          before: { status: 'IN_REVIEW' },
+          after: { status: 'APPROVED' },
+        },
+      });
+    });
+
+    it('lança ConflictException para revisão em DRAFT sem escrever nada', async () => {
+      mockPrisma.technicalSheetRevision.findFirst.mockResolvedValue(
+        draftRevision,
+      );
+
+      await expect(
+        service.approveRevision('sheet-1', 'rev-1', 'user-9', 'rest-1'),
+      ).rejects.toThrow(ConflictException);
+
+      expect(mockPrisma.technicalSheetRevision.update).not.toHaveBeenCalled();
+      expect(
+        mockPrisma.technicalSheetRevision.updateMany,
+      ).not.toHaveBeenCalled();
+      expect(mockPrisma.auditLog.create).not.toHaveBeenCalled();
+    });
+
+    it('lança NotFoundException para revisão de outro restaurante', async () => {
+      mockPrisma.technicalSheetRevision.findFirst.mockResolvedValue(null);
+
+      await expect(
+        service.approveRevision('sheet-1', 'rev-2', 'user-9', 'rest-2'),
+      ).rejects.toThrow(NotFoundException);
+
+      expect(mockPrisma.technicalSheetRevision.update).not.toHaveBeenCalled();
+      expect(mockPrisma.auditLog.create).not.toHaveBeenCalled();
+    });
+
+    describe('validação de conteúdo', () => {
+      const expectRejected = async (revision: any) => {
+        mockPrisma.technicalSheetRevision.findFirst.mockResolvedValue(revision);
+
+        await expect(
+          service.approveRevision('sheet-1', 'rev-2', 'user-9', 'rest-1'),
+        ).rejects.toThrow(BadRequestException);
+
+        expect(mockPrisma.technicalSheetRevision.update).not.toHaveBeenCalled();
+        expect(
+          mockPrisma.technicalSheetRevision.updateMany,
+        ).not.toHaveBeenCalled();
+        expect(mockPrisma.auditLog.create).not.toHaveBeenCalled();
+      };
+
+      it('rejeita revisão sem itens', async () => {
+        await expectRejected({ ...inReviewRevision, items: [] });
+      });
+
+      it('rejeita revisão sem yieldWeight', async () => {
+        await expectRejected({ ...inReviewRevision, yieldWeight: null });
+      });
+
+      it('rejeita revisão com yieldWeight zero', async () => {
+        await expectRejected({ ...inReviewRevision, yieldWeight: 0 });
+      });
+
+      it('rejeita revisão sem standardPortion', async () => {
+        await expectRejected({ ...inReviewRevision, standardPortion: null });
+      });
+
+      it('rejeita item PL sem fc', async () => {
+        await expectRejected({
+          ...inReviewRevision,
+          items: [{ ...plItemFixture, fc: null }],
+        });
+      });
+
+      it('rejeita item PC sem fc', async () => {
+        await expectRejected({
+          ...inReviewRevision,
+          items: [{ ...pcItemFixture, fc: null }],
+        });
+      });
+
+      it('rejeita item PC sem fco', async () => {
+        await expectRejected({
+          ...inReviewRevision,
+          items: [{ ...pcItemFixture, fco: null }],
+        });
+      });
+
+      it('não avança para a checagem de ciclos antes de validar o conteúdo', async () => {
+        mockPrisma.technicalSheetRevision.findFirst.mockResolvedValue({
+          ...inReviewRevision,
+          items: [],
+        });
+
+        await expect(
+          service.approveRevision('sheet-1', 'rev-2', 'user-9', 'rest-1'),
+        ).rejects.toThrow(BadRequestException);
+
+        expect(mockPrisma.sheetItem.findMany).not.toHaveBeenCalled();
+      });
+    });
+
+    describe('plannedPortions', () => {
+      it('calcula floor(convertQuantity(3.6 KG → G) / 150 G) = 24 quando ausente', async () => {
+        mockPrisma.technicalSheetRevision.findFirst
+          .mockResolvedValueOnce(inReviewRevision)
+          .mockResolvedValueOnce(approvedRevision);
+        mockPrisma.technicalSheetRevision.update.mockResolvedValue(
+          approvedRevision,
+        );
+
+        await service.approveRevision('sheet-1', 'rev-2', 'user-9', 'rest-1');
+
+        expect(
+          mockPrisma.technicalSheetRevision.update.mock.calls[0][0].data
+            .plannedPortions,
+        ).toBe(24);
+      });
+
+      it('converte unidades entre porção e rendimento (3600 G / 0.15 KG = 24)', async () => {
+        mockPrisma.technicalSheetRevision.findFirst
+          .mockResolvedValueOnce({
+            ...inReviewRevision,
+            yieldWeight: 3600,
+            yieldUnit: Unit.G,
+            standardPortion: 0.15,
+            portionUnit: Unit.KG,
+          })
+          .mockResolvedValueOnce(approvedRevision);
+        mockPrisma.technicalSheetRevision.update.mockResolvedValue(
+          approvedRevision,
+        );
+
+        await service.approveRevision('sheet-1', 'rev-2', 'user-9', 'rest-1');
+
+        expect(
+          mockPrisma.technicalSheetRevision.update.mock.calls[0][0].data
+            .plannedPortions,
+        ).toBe(24);
+      });
+
+      it('preserva plannedPortions já definido na revisão', async () => {
+        mockPrisma.technicalSheetRevision.findFirst
+          .mockResolvedValueOnce({ ...inReviewRevision, plannedPortions: 30 })
+          .mockResolvedValueOnce({ ...approvedRevision, plannedPortions: 30 });
+        mockPrisma.technicalSheetRevision.update.mockResolvedValue({
+          ...approvedRevision,
+          plannedPortions: 30,
+        });
+
+        await service.approveRevision('sheet-1', 'rev-2', 'user-9', 'rest-1');
+
+        expect(
+          mockPrisma.technicalSheetRevision.update.mock.calls[0][0].data
+            .plannedPortions,
+        ).toBe(30);
+      });
+    });
+
+    it('mantém a imutabilidade: PATCH em revisão APPROVED continua 409', async () => {
+      mockPrisma.technicalSheetRevision.findFirst.mockResolvedValue(
+        approvedRevision,
+      );
+
+      await expect(
+        service.updateRevision(
+          'sheet-1',
+          'rev-2',
+          { notes: 'Edição após aprovação' },
+          'rest-1',
+        ),
+      ).rejects.toThrow(ConflictException);
+
+      expect(mockPrisma.sheetItem.deleteMany).not.toHaveBeenCalled();
+      expect(mockPrisma.technicalSheetRevision.update).not.toHaveBeenCalled();
+    });
+  });
+});
