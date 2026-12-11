@@ -11,7 +11,11 @@ import {
   SheetItemKind,
 } from '@prisma/client';
 import { PrismaService } from '../common/prisma.service';
-import { convertQuantity, dimensionOf } from './calculation/units';
+import {
+  CalculationError,
+  convertQuantity,
+  dimensionOf,
+} from './calculation/units';
 import { CreateRevisionDto } from './dto/create-revision.dto';
 import { CreateTechnicalSheetDto } from './dto/create-technical-sheet.dto';
 import { RevisionContentDto, SheetItemDto } from './dto/revision-content.dto';
@@ -364,15 +368,23 @@ export class TechnicalSheetsService {
       await this.assertNoCycles(revisionId, tx);
 
       const now = new Date();
-      const plannedPortions =
-        revision.plannedPortions ??
-        Math.floor(
-          convertQuantity(
-            Number(revision.yieldWeight),
-            revision.yieldUnit,
-            revision.portionUnit,
-          ) / Number(revision.standardPortion),
-        );
+      let plannedPortions = revision.plannedPortions;
+      if (plannedPortions == null) {
+        try {
+          plannedPortions = Math.floor(
+            convertQuantity(
+              Number(revision.yieldWeight),
+              revision.yieldUnit,
+              revision.portionUnit,
+            ) / Number(revision.standardPortion),
+          );
+        } catch (error) {
+          // Erros de cálculo são entrada inválida, não falha do servidor.
+          if (error instanceof CalculationError)
+            throw new BadRequestException(error.message);
+          throw error;
+        }
+      }
 
       // Aprovação é exclusiva por ficha: a aprovada anterior deixa de valer
       // no mesmo instante em que a nova passa a valer.

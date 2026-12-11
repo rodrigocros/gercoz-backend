@@ -453,6 +453,27 @@ describe('TechnicalSheetsService — envio e aprovação', () => {
             .plannedPortions,
         ).toBe(30);
       });
+
+      it('traduz unidade de dimensão incompatível em 400 sem escrever nada', async () => {
+        mockPrisma.technicalSheetRevision.findFirst.mockResolvedValue({
+          ...inReviewRevision,
+          plannedPortions: null,
+          yieldWeight: 1,
+          yieldUnit: Unit.KG,
+          standardPortion: 100,
+          portionUnit: Unit.UN,
+        });
+
+        await expect(
+          service.approveRevision('sheet-1', 'rev-2', 'user-9', 'rest-1'),
+        ).rejects.toThrow(BadRequestException);
+
+        expect(
+          mockPrisma.technicalSheetRevision.updateMany,
+        ).not.toHaveBeenCalled();
+        expect(mockPrisma.technicalSheetRevision.update).not.toHaveBeenCalled();
+        expect(mockPrisma.auditLog.create).not.toHaveBeenCalled();
+      });
     });
 
     it('mantém a imutabilidade: PATCH em revisão APPROVED continua 409', async () => {
