@@ -7,15 +7,12 @@ import {
   OrderStatus,
   PurchaseSource,
 } from '@prisma/client';
-import { PrismaBetterSqlite3 } from '@prisma/adapter-better-sqlite3';
+import { PrismaPg } from '@prisma/adapter-pg';
 import * as bcrypt from 'bcryptjs';
 
-function resolveDbPath(url: string): string {
-  return url.startsWith('file:') ? url.slice('file:'.length) : url;
-}
-
-const dbPath = resolveDbPath(process.env.DATABASE_URL ?? 'file:./dev.db');
-const adapter = new PrismaBetterSqlite3({ url: dbPath });
+const adapter = new PrismaPg({
+  connectionString: process.env.DATABASE_URL ?? '',
+});
 const prisma = new PrismaClient({ adapter });
 
 // ── Types ────────────────────────────────────────────────────────────────────
@@ -358,6 +355,15 @@ const restaurant4Config: RestaurantSeedConfig = {
 
 async function main() {
   console.log('Starting seed...');
+
+  await prisma.$executeRawUnsafe(`
+    TRUNCATE TABLE
+      "UserRestaurant", "RefreshToken", "OrderItem", "Order",
+      "RecipeItem", "Product", "Category", "Purchase",
+      "IngredientPriceHistory", "Ingredient", "Supplier",
+      "User", "Restaurant"
+    CASCADE
+  `);
 
   const restaurant1 = await prisma.restaurant.create({
     data: { name: 'Restaurante Demo', slug: 'demo', phone: '(11) 99999-9999', address: 'Rua Demo, 123' },
