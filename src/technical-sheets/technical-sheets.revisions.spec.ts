@@ -111,6 +111,7 @@ const mockPrisma = {
   technicalSheetRevision: {
     findFirst: jest.fn(),
     findMany: jest.fn(),
+    aggregate: jest.fn(),
     create: jest.fn(),
     update: jest.fn(),
   },
@@ -190,6 +191,9 @@ describe('TechnicalSheetsService — revisões', () => {
       mockPrisma.technicalSheetRevision.create.mockResolvedValue({
         id: 'rev-3',
       });
+      mockPrisma.technicalSheetRevision.aggregate.mockResolvedValue({
+        _max: { revisionNumber: 2 },
+      });
       mockPrisma.technicalSheetRevision.update.mockResolvedValue({
         id: 'rev-3',
       });
@@ -215,6 +219,10 @@ describe('TechnicalSheetsService — revisões', () => {
 
       const data =
         mockPrisma.technicalSheetRevision.create.mock.calls[0][0].data;
+      expect(mockPrisma.technicalSheetRevision.aggregate).toHaveBeenCalledWith({
+        where: { sheetId: 'sheet-1' },
+        _max: { revisionNumber: true },
+      });
       expect(data).toEqual(
         expect.objectContaining({
           sheetId: 'sheet-1',
@@ -259,6 +267,59 @@ describe('TechnicalSheetsService — revisões', () => {
         data: { changeReason: 'Ajuste de rendimento' },
       });
       expect(result).toEqual(expect.objectContaining({ id: 'rev-3' }));
+    });
+
+    it('numera a partir do maior revisionNumber da ficha mesmo com um DRAFT aberto', async () => {
+      // Ficha já tem v1 APPROVED e v2 DRAFT (rascunho não aprovado).
+      // Um novo POST deve gerar v3, ainda copiando o conteúdo da v1.
+      mockPrisma.technicalSheet.findFirst.mockResolvedValue(sheetFixture);
+      mockPrisma.technicalSheetRevision.findFirst
+        .mockResolvedValueOnce({
+          ...detailedRevision,
+          id: 'rev-1',
+          revisionNumber: 1,
+        })
+        .mockResolvedValueOnce({
+          ...draftFixture,
+          id: 'rev-3',
+          revisionNumber: 3,
+          items: [itemFixture],
+          steps: [stepFixture],
+          allergens: [allergenFixture],
+        });
+      mockPrisma.technicalSheetRevision.aggregate.mockResolvedValue({
+        _max: { revisionNumber: 2 },
+      });
+      mockPrisma.technicalSheetRevision.create.mockResolvedValue({
+        id: 'rev-3',
+        revisionNumber: 3,
+      });
+
+      const result = await service.createRevision(
+        'sheet-1',
+        {},
+        'user-2',
+        'rest-1',
+      );
+
+      expect(mockPrisma.technicalSheetRevision.aggregate).toHaveBeenCalledWith({
+        where: { sheetId: 'sheet-1' },
+        _max: { revisionNumber: true },
+      });
+      const data =
+        mockPrisma.technicalSheetRevision.create.mock.calls[0][0].data;
+      expect(data.revisionNumber).toBe(3);
+      expect(data.changeReason).toBe('Versão inicial');
+      expect(data.items.create).toEqual([
+        expect.objectContaining({
+          ingredientId: 'ing-1',
+          quantity: 2,
+          unit: Unit.KG,
+        }),
+      ]);
+      expect(result).toEqual(
+        expect.objectContaining({ id: 'rev-3', revisionNumber: 3 }),
+      );
     });
 
     it('lança ConflictException quando não há revisão aprovada para copiar', async () => {

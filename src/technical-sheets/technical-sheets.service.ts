@@ -201,10 +201,19 @@ export class TechnicalSheetsService {
       if (!source)
         throw new ConflictException('Não há revisão aprovada para copiar');
 
+      // Numeração monotônica por ficha: um rascunho abandonado (ou já criado)
+      // não pode fazer o próximo POST colidir com @@unique([sheetId, revisionNumber]).
+      const numbering = await tx.technicalSheetRevision.aggregate({
+        where: { sheetId },
+        _max: { revisionNumber: true },
+      });
+      const nextRevisionNumber =
+        (numbering._max.revisionNumber ?? source.revisionNumber) + 1;
+
       const created = await tx.technicalSheetRevision.create({
         data: {
           sheetId,
-          revisionNumber: source.revisionNumber + 1,
+          revisionNumber: nextRevisionNumber,
           status: RevisionStatus.DRAFT,
           createdBy: userId,
           yieldWeight: source.yieldWeight,
