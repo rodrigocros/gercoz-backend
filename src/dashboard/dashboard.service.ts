@@ -1,4 +1,5 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { PrismaService } from '../common/prisma.service';
 
 export interface ProductMetrics {
@@ -26,16 +27,17 @@ export class DashboardService {
   private computeMetrics(product: {
     id: string;
     name: string;
-    salePrice: number;
+    salePrice: Prisma.Decimal | number;
     category?: { name: string } | null;
-    recipeItems: { quantity: number; ingredient: { costPrice: number } }[];
+    recipeItems: { quantity: Prisma.Decimal | number; ingredient: { costPrice: Prisma.Decimal | number } }[];
   }): ProductMetrics {
     const costPrice = product.recipeItems.reduce(
-      (sum, item) => sum + item.quantity * item.ingredient.costPrice,
+      (sum, item) => sum + Number(item.quantity) * Number(item.ingredient.costPrice),
       0,
     );
-    const margin = product.salePrice - costPrice;
-    const marginPct = product.salePrice > 0 ? (margin / product.salePrice) * 100 : 0;
+    const salePrice = Number(product.salePrice);
+    const margin = salePrice - costPrice;
+    const marginPct = salePrice > 0 ? (margin / salePrice) * 100 : 0;
     const roi = costPrice > 0 ? (margin / costPrice) * 100 : 0;
 
     return {
@@ -43,7 +45,7 @@ export class DashboardService {
       name: product.name,
       categoryName: product.category?.name ?? 'Sem Categoria',
       costPrice,
-      salePrice: product.salePrice,
+      salePrice,
       margin,
       marginPct,
       roi,
@@ -76,7 +78,7 @@ export class DashboardService {
     const sorted = [...metrics].sort((a, b) => b.margin - a.margin);
 
     const ingredients = await this.prisma.ingredient.findMany({ where: { isActive: true, restaurantId } });
-    const lowStock = ingredients.filter((i) => i.stock <= i.minStock);
+    const lowStock = ingredients.filter((i) => Number(i.stock) <= Number(i.minStock));
 
     return {
       totalProducts: metrics.length,

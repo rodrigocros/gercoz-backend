@@ -12,7 +12,7 @@ export class SuppliersService {
       where: {
         restaurantId,
         ...(query.isActive !== undefined ? { isActive: query.isActive } : {}),
-        ...(query.name ? { name: { contains: query.name } } : {}),
+        ...(query.name ? { name: { contains: query.name, mode: 'insensitive' } } : {}),
       },
       orderBy: { name: 'asc' },
     });

@@ -1,5 +1,6 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { NotFoundException } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { ProductsService } from './products.service';
 import { PrismaService } from '../common/prisma.service';
 
@@ -47,6 +48,17 @@ describe('ProductsService', () => {
       const cost = await service.computeCost('prod-2', 'rest-1');
       expect(cost).toBe(0);
     });
+
+    it('calcula custo quando quantity e costPrice são Decimal', async () => {
+      mockPrisma.product.findFirst.mockResolvedValue({
+        id: 'p1',
+        recipeItems: [
+          { quantity: new Prisma.Decimal('0.5'), ingredient: { costPrice: new Prisma.Decimal('10') } },
+          { quantity: new Prisma.Decimal('2'), ingredient: { costPrice: new Prisma.Decimal('3') } },
+        ],
+      });
+      await expect(service.computeCost('p1', 'rest-1')).resolves.toBe(11);
+    });
   });
 
   describe('create', () => {
@@ -87,6 +99,18 @@ describe('ProductsService', () => {
       await service.findAll('rest-1');
       expect(mockPrisma.product.findMany).toHaveBeenCalledWith(
         expect.objectContaining({ where: expect.objectContaining({ restaurantId: 'rest-1' }) }),
+      );
+    });
+  });
+
+  describe('findOne', () => {
+    it('não encontra produto de outro restaurante', async () => {
+      mockPrisma.product.findFirst.mockResolvedValue(null);
+      await expect(service.findOne('p1', 'rest-2')).rejects.toBeInstanceOf(NotFoundException);
+      expect(mockPrisma.product.findFirst).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({ id: 'p1', restaurantId: 'rest-2' }),
+        }),
       );
     });
   });

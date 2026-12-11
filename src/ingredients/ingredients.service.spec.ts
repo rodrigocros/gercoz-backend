@@ -3,7 +3,7 @@ import { IngredientsService } from './ingredients.service';
 import { PrismaService } from '../common/prisma.service';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
-import { Unit } from '@prisma/client';
+import { Prisma, Unit } from '@prisma/client';
 
 const existingIngredient = {
   id: 'ing-1', restaurantId: 'rest-1', name: 'Flour',
@@ -71,6 +71,18 @@ describe('IngredientsService', () => {
       expect(result[0].supplier).toEqual({ id: 'sup-1', name: 'Distribuidora ABC' });
       expect(result[0]).not.toHaveProperty('_count');
     });
+
+    it('busca por nome sem diferenciar maiúsculas', async () => {
+      mockPrisma.ingredient.findMany.mockResolvedValue([]);
+      await service.findAll({ name: 'farinha' }, 'rest-1');
+      expect(mockPrisma.ingredient.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({
+            name: { contains: 'farinha', mode: 'insensitive' },
+          }),
+        }),
+      );
+    });
   });
 
   describe('findOne', () => {
@@ -99,6 +111,14 @@ describe('IngredientsService', () => {
     it('lança NotFoundException ao não encontrar ingrediente', async () => {
       mockPrisma.ingredient.findFirst.mockResolvedValue(null);
       await expect(service.findOne('bad-id', 'rest-1')).rejects.toThrow(NotFoundException);
+    });
+
+    it('não encontra ingrediente de outro restaurante', async () => {
+      mockPrisma.ingredient.findFirst.mockResolvedValue(null);
+      await expect(service.findOne('ing-1', 'rest-2')).rejects.toBeInstanceOf(NotFoundException);
+      expect(mockPrisma.ingredient.findFirst).toHaveBeenCalledWith(
+        expect.objectContaining({ where: expect.objectContaining({ id: 'ing-1', restaurantId: 'rest-2' }) }),
+      );
     });
   });
 
@@ -225,6 +245,14 @@ describe('IngredientsService', () => {
       await service.update('ing-1', { name: 'Wheat Flour' }, 'user-1', 'rest-1');
       expect(mockEventEmitter.emit).not.toHaveBeenCalled();
       expect(mockPrisma.ingredientPriceHistory.create).not.toHaveBeenCalled();
+    });
+
+    it('não grava histórico quando costPrice Decimal é igual ao DTO numérico', async () => {
+      mockPrisma.ingredient.findFirst.mockResolvedValue({ ...existingIngredient, costPrice: new Prisma.Decimal('2.5') });
+      mockPrisma.ingredient.update.mockResolvedValue({ ...existingIngredient, costPrice: 2.5 });
+      await service.update('ing-1', { costPrice: 2.5 }, 'user-1', 'rest-1');
+      expect(mockPrisma.ingredientPriceHistory.create).not.toHaveBeenCalled();
+      expect(mockEventEmitter.emit).not.toHaveBeenCalled();
     });
 
     it('should throw NotFoundException if ingredient does not exist', async () => {

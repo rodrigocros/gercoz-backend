@@ -57,7 +57,7 @@ describe('SuppliersService', () => {
           where: {
             restaurantId: 'rest-1',
             isActive: true,
-            name: { contains: 'ABC' },
+            name: { contains: 'ABC', mode: 'insensitive' },
           },
           orderBy: { name: 'asc' },
         }),

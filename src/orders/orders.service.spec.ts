@@ -3,7 +3,7 @@ import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { OrdersService } from './orders.service';
 import { PrismaService } from '../common/prisma.service';
 import { OrdersGateway } from './orders.gateway';
-import { OrderType, OrderStatus } from '@prisma/client';
+import { OrderType, OrderStatus, Prisma } from '@prisma/client';
 
 const mockPrisma = {
   order: { findFirst: jest.fn(), findMany: jest.fn(), create: jest.fn(), update: jest.fn() },
@@ -84,7 +84,31 @@ describe('OrdersService', () => {
         })
       );
       await service.create({ type: OrderType.BALCAO, items: [] } as any, 'user-1', 'rest-1');
-      expect(mockGateway.emitOrderCreated).toHaveBeenCalledWith('rest-1', createdOrder);
+      expect(mockGateway.emitOrderCreated).toHaveBeenCalledWith(
+        'rest-1',
+        expect.objectContaining({ id: 'o1', orderNumber: 1, subtotal: 0, total: 0 }),
+      );
+    });
+
+    it('mapeia unitPrice e discount Decimal para number e emite payload numérico', async () => {
+      const created = {
+        id: 'o1', orderNumber: 1, type: 'BALCAO', status: 'PENDING',
+        discount: new Prisma.Decimal('1.50'),
+        items: [{ productId: 'p1', quantity: 2, unitPrice: new Prisma.Decimal('10'), product: { name: 'X' } }],
+      };
+      mockPrisma.$transaction.mockImplementation(async (fn: any) =>
+        fn({
+          order: { findFirst: jest.fn().mockResolvedValue(null), create: jest.fn().mockResolvedValue(created) },
+          product: { findMany: jest.fn().mockResolvedValue([]) },
+        })
+      );
+      await service.create({ type: OrderType.BALCAO, items: [] } as any, 'user-1', 'rest-1');
+      const emitted = mockGateway.emitOrderCreated.mock.calls[0][1];
+      expect(emitted.subtotal).toBe(20);
+      expect(emitted.discount).toBe(1.5);
+      expect(emitted.total).toBe(18.5);
+      expect(emitted.items[0].unitPrice).toBe(10);
+      expect(typeof emitted.items[0].unitPrice).toBe('number');
     });
   });
 
@@ -114,6 +138,19 @@ describe('OrdersService', () => {
       await service.updateStatus('o1', OrderStatus.PREPARING, 'rest-1');
       const callData = mockPrisma.order.update.mock.calls[0][0].data;
       expect(callData).not.toHaveProperty('closedAt');
+    });
+
+    it('emite discount numérico no status_changed', async () => {
+      mockPrisma.order.findFirst.mockResolvedValue({ id: 'o1', status: OrderStatus.PREPARING });
+      mockPrisma.order.update.mockResolvedValue({
+        id: 'o1',
+        status: OrderStatus.DELIVERED,
+        discount: new Prisma.Decimal('1.50'),
+      });
+      await service.updateStatus('o1', OrderStatus.DELIVERED, 'rest-1');
+      const emitted = mockGateway.emitStatusChanged.mock.calls[0][1];
+      expect(emitted.discount).toBe(1.5);
+      expect(typeof emitted.discount).toBe('number');
     });
 
     it('throws NotFoundException when order not in restaurant', async () => {

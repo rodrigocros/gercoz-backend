@@ -1,5 +1,6 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { NotFoundException } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { DashboardService } from './dashboard.service';
 import { PrismaService } from '../common/prisma.service';
 
@@ -60,6 +61,21 @@ describe('DashboardService', () => {
       const result = (service as any).computeMetrics(product);
       expect(result.costPrice).toBe(0);
       expect(result.roi).toBe(0);
+    });
+
+    it('calcula costPrice numérico quando quantity e costPrice são Decimal', () => {
+      const product = {
+        id: 'p4', name: 'Dec', salePrice: new Prisma.Decimal('20'),
+        category: { name: 'Cat' },
+        recipeItems: [
+          { quantity: new Prisma.Decimal('0.5'), ingredient: { costPrice: new Prisma.Decimal('10') } },
+          { quantity: new Prisma.Decimal('2'), ingredient: { costPrice: new Prisma.Decimal('3') } },
+        ],
+      };
+      const result = (service as any).computeMetrics(product);
+      expect(result.costPrice).toBe(11);
+      expect(typeof result.costPrice).toBe('number');
+      expect(result.salePrice).toBe(20);
     });
   });
 
