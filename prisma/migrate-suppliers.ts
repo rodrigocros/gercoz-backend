@@ -1,3 +1,18 @@
+/**
+ * Migração legada de fornecedores (execução manual).
+ *
+ * Ordem de deploy obrigatória:
+ *   1) `prisma migrate deploy` até a migração `add_suppliers_and_purchases`
+ *      (cria `Supplier`/`Purchase` e adiciona `supplierId`, mantendo a coluna
+ *      legada `supplier` em `Ingredient`);
+ *   2) `npm run db:migrate-suppliers` (este script — converte a coluna legada
+ *      `supplier` em registros de `Supplier` e vincula `supplierId`);
+ *   3) aplicar a migração `drop_legacy_supplier_field` (remove a coluna legada
+ *      `supplier`).
+ *
+ * ⚠️ Este script DEVE rodar entre as etapas 1 e 3. Se as migrações rodarem sem
+ * ele, os nomes legados de fornecedor serão perdidos na etapa 3.
+ */
 import 'dotenv/config';
 import { PrismaClient } from '@prisma/client';
 import { PrismaBetterSqlite3 } from '@prisma/adapter-better-sqlite3';
@@ -17,6 +32,18 @@ const key = (restaurantId: string, name: string) => `${restaurantId}\u0000${name
 type LegacyIngredientRow = { id: string; restaurantId: string; supplier: string | null };
 
 async function main() {
+  const columns = await prisma.$queryRawUnsafe<Array<{ name: string }>>(
+    "PRAGMA table_info('Ingredient')",
+  );
+  const hasLegacySupplier = columns.some((c) => c.name === 'supplier');
+
+  if (!hasLegacySupplier) {
+    console.log(
+      "Coluna legada 'supplier' não existe — nada a migrar; os dados já foram migrados ou a coluna foi removida.",
+    );
+    process.exit(0);
+  }
+
   const ingredients = await prisma.$queryRaw<LegacyIngredientRow[]>`
     SELECT id, restaurantId, supplier FROM Ingredient WHERE supplier IS NOT NULL
   `;
