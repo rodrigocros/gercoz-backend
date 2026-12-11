@@ -1,8 +1,10 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Delete,
   Get,
+  Header,
   HttpCode,
   HttpStatus,
   Param,
@@ -15,6 +17,7 @@ import { UserRole } from '@prisma/client';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { RolesGuard } from '../auth/guards/roles.guard';
+import { CalculateDto } from './dto/calculate.dto';
 import { CreateRevisionDto } from './dto/create-revision.dto';
 import { CreateTechnicalSheetDto } from './dto/create-technical-sheet.dto';
 import { UpdateRevisionDto } from './dto/update-revision.dto';
@@ -40,6 +43,15 @@ export class TechnicalSheetsController {
       { isActive, name: query.name },
       user.restaurantId,
     );
+  }
+
+  @Post('calculate')
+  @HttpCode(HttpStatus.OK)
+  async calculate(
+    @Body() dto: CalculateDto,
+    @CurrentUser() user: { restaurantId: string },
+  ) {
+    return this.technicalSheetsService.calculate(dto, user.restaurantId);
   }
 
   @Get(':id')
@@ -93,6 +105,25 @@ export class TechnicalSheetsController {
     @CurrentUser() user: { restaurantId: string },
   ) {
     return this.technicalSheetsService.getRevision(
+      id,
+      revisionId,
+      user.restaurantId,
+    );
+  }
+
+  @Get(':id/revisions/:revisionId/export')
+  @Header('Content-Type', 'text/csv; charset=utf-8')
+  async exportCsv(
+    @Param('id') id: string,
+    @Param('revisionId') revisionId: string,
+    @Query('format') format: string | undefined,
+    @CurrentUser() user: { restaurantId: string },
+  ) {
+    if (format !== undefined && format !== 'csv') {
+      throw new BadRequestException('Formato de exportação não suportado');
+    }
+
+    return this.technicalSheetsService.exportCsv(
       id,
       revisionId,
       user.restaurantId,

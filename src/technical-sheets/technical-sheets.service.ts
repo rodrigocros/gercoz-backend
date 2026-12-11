@@ -5,10 +5,12 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import {
+  LeftoverPolicy,
   MeasurementBase,
   Prisma,
   RevisionStatus,
   SheetItemKind,
+  Unit,
 } from '@prisma/client';
 import { PrismaService } from '../common/prisma.service';
 import {
@@ -16,11 +18,82 @@ import {
   convertQuantity,
   dimensionOf,
 } from './calculation/units';
+import { buildRevisionCsv, CsvRevision } from './csv';
+import { CalculateDto } from './dto/calculate.dto';
 import { CreateRevisionDto } from './dto/create-revision.dto';
 import { CreateTechnicalSheetDto } from './dto/create-technical-sheet.dto';
 import { RevisionContentDto, SheetItemDto } from './dto/revision-content.dto';
 import { UpdateRevisionDto } from './dto/update-revision.dto';
 import { UpdateTechnicalSheetDto } from './dto/update-technical-sheet.dto';
+import { computeTotals } from './technical-sheets.totals';
+import {
+  SheetTotals,
+  TotalsItem,
+  TotalsRevision,
+} from './technical-sheets.types';
+
+type DecimalValue = Prisma.Decimal | number | null;
+
+interface TotalsSourceItem {
+  kind: SheetItemKind;
+  base: MeasurementBase;
+  quantity: Prisma.Decimal | number;
+  unit: Unit;
+  fc: DecimalValue;
+  fco: DecimalValue;
+  ingredientId: string | null;
+  subrecipeRevisionId: string | null;
+  ingredient?: {
+    id: string;
+    name: string;
+    unit: Unit;
+    costPrice: DecimalValue;
+  } | null;
+}
+
+interface TotalsSourceRevision {
+  yieldWeight: DecimalValue;
+  yieldUnit: Unit;
+  standardPortion: DecimalValue;
+  portionUnit: Unit;
+  plannedPortions: number | null;
+  leftoverPolicy: LeftoverPolicy;
+  packagingCost: DecimalValue;
+  otherCosts: DecimalValue;
+  items: TotalsSourceItem[];
+}
+
+interface CsvSourceRevision {
+  sheet: { code: string; name: string };
+  revisionNumber: number;
+  status: string;
+  approvedAt: Date | null;
+  createdAt: Date;
+  yieldWeight: DecimalValue;
+  yieldUnit: Unit;
+  standardPortion: DecimalValue;
+  portionUnit: Unit;
+  plannedPortions: number | null;
+  items: Array<{
+    sortOrder: number;
+    kind: SheetItemKind;
+    base: MeasurementBase;
+    quantity: Prisma.Decimal | number;
+    unit: Unit;
+    fc: DecimalValue;
+    fco: DecimalValue;
+    ingredient?: { name: string } | null;
+    subrecipeRevision?: { sheet: { name: string } } | null;
+  }>;
+  steps: Array<{
+    sortOrder: number;
+    procedure: string;
+    parameter: string | null;
+    controlPoint: string | null;
+    criterion: string | null;
+  }>;
+  allergens: Array<{ name: string; crossContaminationRisk: boolean }>;
+}
 
 @Injectable()
 export class TechnicalSheetsService {
@@ -38,6 +111,13 @@ export class TechnicalSheetsService {
     },
     steps: { orderBy: { sortOrder: 'asc' as const } },
     allergens: true,
+  };
+
+  private readonly totalsRevisionInclude = {
+    items: {
+      orderBy: { sortOrder: 'asc' as const },
+      include: { ingredient: true },
+    },
   };
 
   async findAll(
@@ -292,6 +372,65 @@ export class TechnicalSheetsService {
     return revision;
   }
 
+  async calculate(
+    dto: CalculateDto,
+    restaurantId: string,
+  ): Promise<SheetTotals> {
+    if (Boolean(dto.revisionId) === Boolean(dto.revision)) {
+      throw new BadRequestException(
+        'Informe revisionId ou revision, mas não ambos',
+      );
+    }
+
+    try {
+      const totalsRevision = dto.revisionId
+        ? await this.loadTotalsRevision(dto.revisionId, restaurantId)
+        : await this.totalsFromContent(dto.revision!, restaurantId);
+
+      return computeTotals(totalsRevision);
+    } catch (error) {
+      if (error instanceof CalculationError) {
+        throw new BadRequestException(error.message);
+      }
+      throw error;
+    }
+  }
+
+  async exportCsv(
+    sheetId: string,
+    revisionId: string,
+    restaurantId: string,
+  ): Promise<string> {
+    const revision = await this.prisma.technicalSheetRevision.findFirst({
+      where: { id: revisionId, sheetId, sheet: { restaurantId } },
+      include: {
+        ...this.revisionDetailInclude,
+        sheet: { select: { code: true, name: true } },
+      },
+    });
+    if (!revision)
+      throw new NotFoundException(`Revision ${revisionId} not found`);
+
+    try {
+      const totalsRevision = await this.toTotalsRevision(
+        revision,
+        restaurantId,
+        new Set([revision.id]),
+        0,
+      );
+
+      return buildRevisionCsv(
+        this.toCsvRevision(revision),
+        computeTotals(totalsRevision),
+      );
+    } catch (error) {
+      if (error instanceof CalculationError) {
+        throw new BadRequestException(error.message);
+      }
+      throw error;
+    }
+  }
+
   async updateRevision(
     sheetId: string,
     revisionId: string,
@@ -427,6 +566,206 @@ export class TechnicalSheetsService {
         include: this.revisionDetailInclude,
       });
     });
+  }
+
+  private async loadTotalsRevision(
+    revisionId: string,
+    restaurantId: string,
+    path: Set<string> = new Set(),
+    depth = 0,
+  ): Promise<TotalsRevision> {
+    if (path.has(revisionId)) {
+      throw new CalculationError('Subreceita cria ciclo');
+    }
+    if (depth > 20) {
+      throw new CalculationError('Subreceita excede a profundidade máxima');
+    }
+
+    const revision = await this.prisma.technicalSheetRevision.findFirst({
+      where: { id: revisionId, sheet: { restaurantId } },
+      include: this.totalsRevisionInclude,
+    });
+    if (!revision)
+      throw new NotFoundException(`Revision ${revisionId} not found`);
+
+    return this.toTotalsRevision(
+      revision,
+      restaurantId,
+      new Set([...path, revisionId]),
+      depth,
+    );
+  }
+
+  private async totalsFromContent(
+    content: RevisionContentDto,
+    restaurantId: string,
+  ): Promise<TotalsRevision> {
+    const items: TotalsItem[] = [];
+
+    for (const item of content.items ?? []) {
+      if (item.kind === SheetItemKind.INGREDIENT) {
+        if (!item.ingredientId) {
+          throw new BadRequestException('Item de insumo inválido');
+        }
+
+        const ingredient = await this.prisma.ingredient.findFirst({
+          where: { id: item.ingredientId, restaurantId },
+        });
+        if (!ingredient) throw new NotFoundException('Insumo não encontrado');
+
+        items.push({
+          kind: item.kind,
+          base: item.base,
+          quantity: item.quantity,
+          unit: item.unit,
+          fc: item.fc ?? null,
+          fco: item.fco ?? null,
+          ingredient: {
+            id: ingredient.id,
+            name: ingredient.name,
+            unit: ingredient.unit,
+            costPrice: this.numberOrNull(ingredient.costPrice),
+          },
+        });
+        continue;
+      }
+
+      if (!item.subrecipeRevisionId) {
+        throw new BadRequestException('Item de subreceita inválido');
+      }
+
+      const subrecipe = await this.loadTotalsRevision(
+        item.subrecipeRevisionId,
+        restaurantId,
+      );
+      items.push({
+        kind: item.kind,
+        base: item.base,
+        quantity: item.quantity,
+        unit: item.unit,
+        fc: item.fc ?? null,
+        fco: item.fco ?? null,
+        subrecipe,
+      });
+    }
+
+    return {
+      yieldWeight: content.yieldWeight ?? null,
+      yieldUnit: content.yieldUnit ?? Unit.KG,
+      standardPortion: content.standardPortion ?? null,
+      portionUnit: content.portionUnit ?? Unit.G,
+      plannedPortions: content.plannedPortions ?? null,
+      leftoverPolicy: content.leftoverPolicy ?? LeftoverPolicy.ALL_TO_PORTIONS,
+      packagingCost: content.packagingCost ?? 0,
+      otherCosts: content.otherCosts ?? 0,
+      items,
+    };
+  }
+
+  private async toTotalsRevision(
+    source: TotalsSourceRevision,
+    restaurantId: string,
+    path: Set<string>,
+    depth: number,
+  ): Promise<TotalsRevision> {
+    const items: TotalsItem[] = [];
+
+    for (const item of source.items) {
+      if (item.kind === SheetItemKind.INGREDIENT) {
+        if (!item.ingredient) {
+          throw new CalculationError('Item de insumo sem insumo vinculado');
+        }
+
+        items.push({
+          kind: item.kind,
+          base: item.base,
+          quantity: Number(item.quantity),
+          unit: item.unit,
+          fc: this.numberOrNull(item.fc),
+          fco: this.numberOrNull(item.fco),
+          ingredient: {
+            id: item.ingredient.id,
+            name: item.ingredient.name,
+            unit: item.ingredient.unit,
+            costPrice: this.numberOrNull(item.ingredient.costPrice),
+          },
+        });
+        continue;
+      }
+
+      if (!item.subrecipeRevisionId) {
+        throw new CalculationError('Item de subreceita sem revisão vinculada');
+      }
+
+      const subrecipe = await this.loadTotalsRevision(
+        item.subrecipeRevisionId,
+        restaurantId,
+        path,
+        depth + 1,
+      );
+      items.push({
+        kind: item.kind,
+        base: item.base,
+        quantity: Number(item.quantity),
+        unit: item.unit,
+        fc: this.numberOrNull(item.fc),
+        fco: this.numberOrNull(item.fco),
+        subrecipe,
+      });
+    }
+
+    return {
+      yieldWeight: this.numberOrNull(source.yieldWeight),
+      yieldUnit: source.yieldUnit,
+      standardPortion: this.numberOrNull(source.standardPortion),
+      portionUnit: source.portionUnit,
+      plannedPortions: source.plannedPortions,
+      leftoverPolicy: source.leftoverPolicy,
+      packagingCost: this.numberOrNull(source.packagingCost) ?? 0,
+      otherCosts: this.numberOrNull(source.otherCosts) ?? 0,
+      items,
+    };
+  }
+
+  private toCsvRevision(source: CsvSourceRevision): CsvRevision {
+    return {
+      sheet: source.sheet,
+      revisionNumber: source.revisionNumber,
+      status: source.status,
+      approvedAt: source.approvedAt,
+      createdAt: source.createdAt,
+      yieldWeight: this.numberOrNull(source.yieldWeight),
+      yieldUnit: source.yieldUnit,
+      standardPortion: this.numberOrNull(source.standardPortion),
+      portionUnit: source.portionUnit,
+      plannedPortions: source.plannedPortions,
+      items: source.items.map((item) => ({
+        sortOrder: item.sortOrder,
+        kind: item.kind,
+        name: item.ingredient?.name ?? item.subrecipeRevision?.sheet.name ?? '',
+        base: item.base,
+        quantity: Number(item.quantity),
+        unit: item.unit,
+        fc: this.numberOrNull(item.fc),
+        fco: this.numberOrNull(item.fco),
+      })),
+      steps: source.steps.map((step) => ({
+        sortOrder: step.sortOrder,
+        procedure: step.procedure,
+        parameter: step.parameter,
+        controlPoint: step.controlPoint,
+        criterion: step.criterion,
+      })),
+      allergens: source.allergens.map((allergen) => ({
+        name: allergen.name,
+        crossContaminationRisk: allergen.crossContaminationRisk,
+      })),
+    };
+  }
+
+  private numberOrNull(value: DecimalValue | undefined): number | null {
+    if (value === null || value === undefined) return null;
+    return Number(value);
   }
 
   private assertApprovable(
