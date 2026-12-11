@@ -822,8 +822,8 @@ Expected: todos passam sem erro.
 
 - [ ] **Step 3: Confirmar que SQLite saiu**
 
-Run: `grep -rn "better-sqlite3\|@prisma/adapter-better-sqlite3\|provider = \"sqlite\"" src prisma package.json package-lock.json test docker-compose.yml || true`
-Expected: nenhuma saída. (Não grepar `docs/`: este próprio plano cita os nomes.)
+Run: `grep -rn "better-sqlite3\|@prisma/adapter-better-sqlite3\|provider = \"sqlite\"" src prisma package.json test docker-compose.yml || true`
+Expected: nenhuma saída. (Não grepar `package-lock.json`: o CLI do Prisma declara `better-sqlite3` como peer opcional, metadado inofensivo. Não grepar `docs/`: este próprio plano cita os nomes.)
 
 - [ ] **Step 4: Smoke manual**
 
