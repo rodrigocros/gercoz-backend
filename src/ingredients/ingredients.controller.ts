@@ -25,6 +25,15 @@ export class IngredientsController {
     return this.ingredientsService.findAll({ isActive, name: query.name }, user.restaurantId);
   }
 
+  @Get(':id/price-history')
+  async priceHistory(
+    @Param('id') id: string,
+    @CurrentUser() user: { restaurantId: string },
+  ) {
+    const ingredient = await this.ingredientsService.findOne(id, user.restaurantId);
+    return ingredient.priceHistory;
+  }
+
   @Get(':id')
   async findOne(
     @Param('id') id: string,

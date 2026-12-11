@@ -2,7 +2,7 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { IngredientsService } from './ingredients.service';
 import { PrismaService } from '../common/prisma.service';
 import { EventEmitter2 } from '@nestjs/event-emitter';
-import { NotFoundException } from '@nestjs/common';
+import { ConflictException, NotFoundException } from '@nestjs/common';
 import { Unit } from '@prisma/client';
 
 const existingIngredient = {
@@ -15,6 +15,8 @@ const existingIngredient = {
 const mockPrisma = {
   ingredient: { findMany: jest.fn(), findFirst: jest.fn(), create: jest.fn(), update: jest.fn() },
   ingredientPriceHistory: { create: jest.fn() },
+  supplier: { findFirst: jest.fn() },
+  purchase: { count: jest.fn() },
 };
 
 const mockEventEmitter = { emit: jest.fn() };
@@ -42,6 +44,53 @@ describe('IngredientsService', () => {
         expect.objectContaining({ where: expect.objectContaining({ restaurantId: 'rest-1' }) }),
       );
     });
+
+    it('inclui supplier e purchaseCount no findAll', async () => {
+      mockPrisma.ingredient.findMany.mockResolvedValue([
+        { ...existingIngredient, supplier: { id: 'sup-1', name: 'Distribuidora ABC' }, _count: { purchases: 5 } },
+      ]);
+      const result = await service.findAll({}, 'rest-1');
+      expect(mockPrisma.ingredient.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          include: expect.objectContaining({
+            supplier: true,
+            _count: { select: { purchases: true } },
+          }),
+        }),
+      );
+      expect(result[0].purchaseCount).toBe(5);
+      expect(result[0].supplier).toEqual({ id: 'sup-1', name: 'Distribuidora ABC' });
+      expect(result[0]).not.toHaveProperty('_count');
+    });
+  });
+
+  describe('findOne', () => {
+    it('inclui supplier e purchaseCount', async () => {
+      mockPrisma.ingredient.findFirst.mockResolvedValue({
+        ...existingIngredient,
+        supplier: { id: 'sup-1', name: 'Distribuidora ABC' },
+        _count: { purchases: 3 },
+        priceHistory: [],
+      });
+      const result = await service.findOne('ing-1', 'rest-1');
+      expect(mockPrisma.ingredient.findFirst).toHaveBeenCalledWith(
+        expect.objectContaining({
+          include: expect.objectContaining({
+            supplier: true,
+            _count: { select: { purchases: true } },
+            priceHistory: expect.objectContaining({ include: { supplier: true } }),
+          }),
+        }),
+      );
+      expect(result.purchaseCount).toBe(3);
+      expect(result.supplier).toEqual({ id: 'sup-1', name: 'Distribuidora ABC' });
+      expect(result).not.toHaveProperty('_count');
+    });
+
+    it('lança NotFoundException ao não encontrar ingrediente', async () => {
+      mockPrisma.ingredient.findFirst.mockResolvedValue(null);
+      await expect(service.findOne('bad-id', 'rest-1')).rejects.toThrow(NotFoundException);
+    });
   });
 
   describe('create', () => {
@@ -55,6 +104,32 @@ describe('IngredientsService', () => {
       expect(mockPrisma.ingredient.create).toHaveBeenCalledWith({
         data: expect.objectContaining({ restaurantId: 'rest-1' }),
       });
+    });
+
+    it('valida fornecedor do restaurante ao criar com supplierId', async () => {
+      mockPrisma.supplier.findFirst.mockResolvedValue({ id: 'sup-1', restaurantId: 'rest-1', name: 'Distribuidora ABC' });
+      mockPrisma.ingredient.create.mockResolvedValue({ ...existingIngredient, supplierId: 'sup-1' });
+      await service.create(
+        { name: 'Flour', unit: Unit.KG, costPrice: 2.5, supplierId: 'sup-1' },
+        'user-1',
+        'rest-1',
+      );
+      expect(mockPrisma.supplier.findFirst).toHaveBeenCalledWith({
+        where: { id: 'sup-1', restaurantId: 'rest-1' },
+      });
+      expect(mockPrisma.ingredient.create).toHaveBeenCalled();
+    });
+
+    it('lança NotFoundException ao criar com supplierId de outro restaurante', async () => {
+      mockPrisma.supplier.findFirst.mockResolvedValue(null);
+      await expect(
+        service.create(
+          { name: 'Flour', unit: Unit.KG, costPrice: 2.5, supplierId: 'sup-1' },
+          'user-1',
+          'rest-1',
+        ),
+      ).rejects.toThrow(NotFoundException);
+      expect(mockPrisma.ingredient.create).not.toHaveBeenCalled();
     });
   });
 
@@ -73,7 +148,7 @@ describe('IngredientsService', () => {
       mockPrisma.ingredientPriceHistory.create.mockResolvedValue({});
       await service.update('ing-1', { costPrice: 4.0 }, 'user-1', 'rest-1');
       expect(mockPrisma.ingredientPriceHistory.create).toHaveBeenCalledWith({
-        data: { ingredientId: 'ing-1', price: 4.0, changedBy: 'user-1' },
+        data: { ingredientId: 'ing-1', price: 4.0, changedBy: 'user-1', supplierId: null },
       });
     });
 
@@ -88,6 +163,45 @@ describe('IngredientsService', () => {
     it('should throw NotFoundException if ingredient does not exist', async () => {
       mockPrisma.ingredient.findFirst.mockResolvedValue(null);
       await expect(service.update('bad-id', { name: 'X' }, 'user-1', 'rest-1')).rejects.toThrow(NotFoundException);
+    });
+
+    it('recusa troca de unidade quando existem compras', async () => {
+      mockPrisma.ingredient.findFirst.mockResolvedValue({ ...existingIngredient, unit: Unit.KG, supplierId: 'sup-1' });
+      mockPrisma.purchase.count.mockResolvedValue(2);
+      await expect(service.update('ing-1', { unit: Unit.UN }, 'user-1', 'rest-1')).rejects.toThrow(ConflictException);
+      expect(mockPrisma.ingredient.update).not.toHaveBeenCalled();
+    });
+
+    it('permite troca de unidade sem compras', async () => {
+      mockPrisma.ingredient.findFirst.mockResolvedValue(existingIngredient);
+      mockPrisma.purchase.count.mockResolvedValue(0);
+      mockPrisma.ingredient.update.mockResolvedValue({ ...existingIngredient, unit: Unit.UN });
+      await service.update('ing-1', { unit: Unit.UN }, 'user-1', 'rest-1');
+      expect(mockPrisma.ingredient.update).toHaveBeenCalled();
+      expect(mockPrisma.purchase.count).toHaveBeenCalledWith({
+        where: { ingredientId: 'ing-1', restaurantId: 'rest-1' },
+      });
+    });
+
+    it('grava supplierId no histórico ao mudar só o fornecedor, sem emitir evento de preço', async () => {
+      mockPrisma.ingredient.findFirst.mockResolvedValue(existingIngredient);
+      mockPrisma.supplier.findFirst.mockResolvedValue({ id: 'sup-1', restaurantId: 'rest-1', name: 'Distribuidora ABC' });
+      mockPrisma.ingredient.update.mockResolvedValue({ ...existingIngredient, supplierId: 'sup-1' });
+      mockPrisma.ingredientPriceHistory.create.mockResolvedValue({});
+      await service.update('ing-1', { supplierId: 'sup-1' }, 'user-1', 'rest-1');
+      expect(mockPrisma.ingredientPriceHistory.create).toHaveBeenCalledWith({
+        data: { ingredientId: 'ing-1', price: 2.5, changedBy: 'user-1', supplierId: 'sup-1' },
+      });
+      expect(mockEventEmitter.emit).not.toHaveBeenCalled();
+    });
+
+    it('lança NotFoundException ao atualizar com supplierId de outro restaurante', async () => {
+      mockPrisma.ingredient.findFirst.mockResolvedValue(existingIngredient);
+      mockPrisma.supplier.findFirst.mockResolvedValue(null);
+      await expect(
+        service.update('ing-1', { supplierId: 'sup-x' }, 'user-1', 'rest-1'),
+      ).rejects.toThrow(NotFoundException);
+      expect(mockPrisma.ingredient.update).not.toHaveBeenCalled();
     });
   });
 
