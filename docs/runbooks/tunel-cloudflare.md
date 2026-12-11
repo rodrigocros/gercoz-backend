@@ -33,3 +33,9 @@ ingress:
 - `curl https://gercoz-api.<dominio>/health` → `{"status":"ok"}`
 - Abrir `https://gercoz-app.<dominio>`, logar com `admin@demo.com` / `admin123`.
 - Login, troca de empresa, listagem de ingredientes e produtos.
+
+## Verificação rápida (sem domínio próprio)
+1. `cloudflared tunnel --url http://localhost:3000`
+2. O URL `https://<aleatorio>.trycloudflare.com` deve servir a página de login.
+
+Este teste confirma que o app sobe atrás do proxy, mas não substitui o túnel nomeado.
