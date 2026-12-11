@@ -126,9 +126,11 @@ git commit -m "chore(db): add local Postgres 16 via docker compose"
 Run:
 ```bash
 npm uninstall @prisma/adapter-better-sqlite3 better-sqlite3 @types/better-sqlite3
-npm install @prisma/adapter-pg pg
+npm install --save-exact @prisma/adapter-pg@7.8.0 pg
 npm install -D @types/pg
 ```
+
+A versão exata do adapter acompanha `@prisma/client`/`prisma` 7.8.0; usar `^7.8.0` resolve de volta para 7.10.1 e recria o drift.
 
 - [ ] **Step 2: Trocar o provider no schema**
 
@@ -235,8 +237,8 @@ Remover do `package.json` o script `db:migrate-suppliers`.
 
 - [ ] **Step 6: Criar e aplicar a baseline**
 
-Run: `npx prisma migrate dev --name init_postgres`
-Expected: migração criada em `prisma/migrations/<timestamp>_init_postgres/` e aplicada sem erro.
+Run: `npx prisma migrate dev --name init_postgres && npx prisma generate`
+Expected: migração criada em `prisma/migrations/<timestamp>_init_postgres/` e aplicada sem erro. No Prisma 7, `migrate dev` não roda o generate; sem ele o seed falha com client ainda apontando para o provider antigo.
 
 - [ ] **Step 7: Rodar o seed duas vezes**
 
