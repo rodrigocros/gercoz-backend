@@ -5,6 +5,7 @@ import {
 import { IngredientsService } from './ingredients.service';
 import { CreateIngredientDto } from './dto/create-ingredient.dto';
 import { UpdateIngredientDto } from './dto/update-ingredient.dto';
+import { CreatePurchaseDto } from './dto/create-purchase.dto';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { RolesGuard } from '../auth/guards/roles.guard';
@@ -31,6 +32,39 @@ export class IngredientsController {
     @CurrentUser() user: { restaurantId: string },
   ) {
     return this.ingredientsService.getPriceHistory(id, user.restaurantId);
+  }
+
+  @Post(':id/purchases')
+  @HttpCode(HttpStatus.CREATED)
+  async createPurchase(
+    @Param('id') id: string,
+    @Body() dto: CreatePurchaseDto,
+    @CurrentUser() user: { userId: string; restaurantId: string },
+  ) {
+    return this.ingredientsService.createPurchase(id, dto, user.userId, user.restaurantId);
+  }
+
+  @Get(':id/purchases')
+  async findPurchases(
+    @Param('id') id: string,
+    @CurrentUser() user: { restaurantId: string },
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+  ) {
+    return this.ingredientsService.findPurchases(id, user.restaurantId, {
+      from: from ? new Date(from) : undefined,
+      to: to ? new Date(to) : undefined,
+    });
+  }
+
+  @Delete(':id/purchases/:purchaseId')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  async removePurchase(
+    @Param('id') id: string,
+    @Param('purchaseId') purchaseId: string,
+    @CurrentUser() user: { restaurantId: string },
+  ) {
+    return this.ingredientsService.removePurchase(id, purchaseId, user.restaurantId);
   }
 
   @Get(':id')

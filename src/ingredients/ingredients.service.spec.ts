@@ -2,7 +2,7 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { IngredientsService } from './ingredients.service';
 import { PrismaService } from '../common/prisma.service';
 import { EventEmitter2 } from '@nestjs/event-emitter';
-import { ConflictException, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
 import { Unit } from '@prisma/client';
 
 const existingIngredient = {
@@ -12,11 +12,20 @@ const existingIngredient = {
   expiryDate: null, createdAt: new Date(), updatedAt: new Date(),
 };
 
+const purchaseFixture = {
+  id: 'pur-1', restaurantId: 'rest-1', ingredientId: 'ing-1', supplierId: 'sup-1',
+  quantity: 5, unit: Unit.KG, unitPrice: 0.5, totalValue: 2.5,
+  purchasedAt: new Date(), source: 'MANUAL', notes: null,
+  createdBy: 'user-1', createdAt: new Date(),
+  supplier: { id: 'sup-1', name: 'Distribuidora ABC' },
+};
+
 const mockPrisma = {
   ingredient: { findMany: jest.fn(), findFirst: jest.fn(), create: jest.fn(), update: jest.fn() },
   ingredientPriceHistory: { create: jest.fn(), findMany: jest.fn() },
   supplier: { findFirst: jest.fn() },
-  purchase: { count: jest.fn() },
+  purchase: { create: jest.fn(), findMany: jest.fn(), findFirst: jest.fn(), delete: jest.fn(), count: jest.fn() },
+  $transaction: jest.fn(async (cb: any) => cb(mockPrisma)),
 };
 
 const mockEventEmitter = { emit: jest.fn() };
@@ -295,6 +304,137 @@ describe('IngredientsService', () => {
       mockPrisma.ingredient.findFirst.mockResolvedValue(null);
       await expect(service.remove('ing-1', 'rest-other')).rejects.toThrow(NotFoundException);
       expect(mockPrisma.ingredient.update).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('createPurchase', () => {
+    const supplier = { id: 'sup-1', restaurantId: 'rest-1', name: 'Distribuidora ABC' };
+
+    it('cria compra com unitPrice = totalValue / quantity e incrementa o estoque', async () => {
+      mockPrisma.ingredient.findFirst.mockResolvedValue(existingIngredient);
+      mockPrisma.supplier.findFirst.mockResolvedValue(supplier);
+      mockPrisma.purchase.create.mockResolvedValue({ ...purchaseFixture, unitPrice: 0.5 });
+      mockPrisma.ingredient.update.mockResolvedValue({ ...existingIngredient, stock: 20 });
+
+      const result = await service.createPurchase(
+        'ing-1',
+        { supplierId: 'sup-1', quantity: 10, totalValue: 5 },
+        'user-1',
+        'rest-1',
+      );
+
+      expect(mockPrisma.purchase.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            restaurantId: 'rest-1',
+            ingredientId: 'ing-1',
+            supplierId: 'sup-1',
+            quantity: 10,
+            unit: Unit.KG,
+            unitPrice: 0.5,
+            totalValue: 5,
+            source: 'MANUAL',
+            createdBy: 'user-1',
+          }),
+          include: { supplier: true },
+        }),
+      );
+      expect(mockPrisma.ingredient.update).toHaveBeenCalledWith({
+        where: { id: 'ing-1' },
+        data: { stock: { increment: 10 } },
+      });
+      expect(result).toEqual(expect.objectContaining({ unitPrice: 0.5 }));
+    });
+
+    it('recusa compra de fornecedor de outro restaurante (NotFoundException)', async () => {
+      mockPrisma.ingredient.findFirst.mockResolvedValue(existingIngredient);
+      mockPrisma.supplier.findFirst.mockResolvedValue(null);
+
+      await expect(
+        service.createPurchase('ing-1', { supplierId: 'sup-x', quantity: 10, totalValue: 5 }, 'user-1', 'rest-1'),
+      ).rejects.toThrow(NotFoundException);
+      expect(mockPrisma.purchase.create).not.toHaveBeenCalled();
+    });
+
+    it('recusa quantidade ou valor total <= 0 (BadRequestException) sem alterar estoque', async () => {
+      await expect(
+        service.createPurchase('ing-1', { supplierId: 'sup-1', quantity: 0, totalValue: 5 }, 'user-1', 'rest-1'),
+      ).rejects.toThrow(BadRequestException);
+      await expect(
+        service.createPurchase('ing-1', { supplierId: 'sup-1', quantity: 10, totalValue: 0 }, 'user-1', 'rest-1'),
+      ).rejects.toThrow(BadRequestException);
+      expect(mockPrisma.ingredient.findFirst).not.toHaveBeenCalled();
+      expect(mockPrisma.ingredient.update).not.toHaveBeenCalled();
+    });
+
+    it('lança NotFoundException ao comprar ingrediente de outro restaurante', async () => {
+      mockPrisma.ingredient.findFirst.mockResolvedValue(null);
+
+      await expect(
+        service.createPurchase('ing-1', { supplierId: 'sup-1', quantity: 10, totalValue: 5 }, 'user-1', 'rest-1'),
+      ).rejects.toThrow(NotFoundException);
+      expect(mockPrisma.purchase.create).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('findPurchases', () => {
+    it('escopa por restaurante e ordena por purchasedAt desc', async () => {
+      const from = new Date('2026-01-01T00:00:00.000Z');
+      const to = new Date('2026-12-31T00:00:00.000Z');
+      mockPrisma.purchase.findMany.mockResolvedValue([purchaseFixture]);
+
+      const result = await service.findPurchases('ing-1', 'rest-1', { from, to });
+
+      expect(mockPrisma.purchase.findMany).toHaveBeenCalledWith({
+        where: { ingredientId: 'ing-1', restaurantId: 'rest-1', purchasedAt: { gte: from, lte: to } },
+        include: { supplier: true },
+        orderBy: { purchasedAt: 'desc' },
+      });
+      expect(result).toEqual([purchaseFixture]);
+    });
+
+    it('omite o filtro purchasedAt quando range vazio', async () => {
+      mockPrisma.purchase.findMany.mockResolvedValue([]);
+
+      await service.findPurchases('ing-1', 'rest-1', {});
+
+      expect(mockPrisma.purchase.findMany).toHaveBeenCalledWith({
+        where: { ingredientId: 'ing-1', restaurantId: 'rest-1' },
+        include: { supplier: true },
+        orderBy: { purchasedAt: 'desc' },
+      });
+    });
+  });
+
+  describe('removePurchase', () => {
+    it('estorna estoque ao excluir compra', async () => {
+      mockPrisma.purchase.findFirst.mockResolvedValue({ ...purchaseFixture, quantity: 5 });
+      mockPrisma.ingredient.findFirst.mockResolvedValue({ ...existingIngredient, stock: 10 });
+      mockPrisma.purchase.delete.mockResolvedValue(purchaseFixture);
+      mockPrisma.ingredient.update.mockResolvedValue({ ...existingIngredient, stock: 5 });
+
+      await service.removePurchase('ing-1', 'pur-1', 'rest-1');
+
+      expect(mockPrisma.purchase.delete).toHaveBeenCalledWith({ where: { id: 'pur-1' } });
+      expect(mockPrisma.ingredient.update).toHaveBeenCalledWith({
+        where: { id: 'ing-1' },
+        data: { stock: { decrement: 5 } },
+      });
+    });
+
+    it('recusa estorno que deixaria o estoque negativo (ConflictException) e não exclui', async () => {
+      mockPrisma.purchase.findFirst.mockResolvedValue({ ...purchaseFixture, quantity: 5 });
+      mockPrisma.ingredient.findFirst.mockResolvedValue({ ...existingIngredient, stock: 3 });
+
+      await expect(service.removePurchase('ing-1', 'pur-1', 'rest-1')).rejects.toThrow(ConflictException);
+      expect(mockPrisma.purchase.delete).not.toHaveBeenCalled();
+    });
+
+    it('lança NotFoundException ao estornar compra de outro restaurante', async () => {
+      mockPrisma.purchase.findFirst.mockResolvedValue(null);
+
+      await expect(service.removePurchase('ing-1', 'pur-1', 'rest-1')).rejects.toThrow(NotFoundException);
+      expect(mockPrisma.purchase.delete).not.toHaveBeenCalled();
     });
   });
 });
