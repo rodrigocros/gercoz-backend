@@ -8,8 +8,33 @@ datasource db {
 
 enum UserRole {
   ADMIN
+  CHEF
   CASHIER
   COOK
+}
+
+enum RevisionStatus {
+  DRAFT
+  IN_REVIEW
+  APPROVED
+  ARCHIVED
+}
+
+enum SheetItemKind {
+  INGREDIENT
+  SUBRECIPE
+}
+
+enum MeasurementBase {
+  PB
+  PL
+  PC
+}
+
+enum LeftoverPolicy {
+  ALL_TO_PORTIONS
+  LEFTOVER_SEPARATE
+  DISCOUNT_FROM_COST
 }
 
 enum Unit {
@@ -56,6 +81,7 @@ model Restaurant {
   orders       Order[]
   suppliers    Supplier[]
   purchases    Purchase[]
+  technicalSheets TechnicalSheet[]
 }
 
 model User {
@@ -72,6 +98,8 @@ model User {
   orders                 Order[]
   ingredientPriceHistory IngredientPriceHistory[]
   purchases              Purchase[]
+  revisionsCreated       TechnicalSheetRevision[] @relation("RevisionCreatedBy")
+  revisionsApproved      TechnicalSheetRevision[] @relation("RevisionApprovedBy")
 }
 
 model UserRestaurant {
@@ -119,6 +147,7 @@ model Ingredient {
   recipeItems  RecipeItem[]
   priceHistory IngredientPriceHistory[]
   purchases    Purchase[]
+  sheetItems   SheetItem[]
 
   @@unique([restaurantId, name])
 }
@@ -165,6 +194,7 @@ model Product {
   category    Category?   @relation(fields: [categoryId], references: [id])
   recipeItems RecipeItem[]
   orderItems  OrderItem[]
+  technicalSheet TechnicalSheet?
 
   @@unique([restaurantId, name])
 }
@@ -268,4 +298,122 @@ model Purchase {
 
   @@unique([restaurantId, externalRef])
   @@index([ingredientId, purchasedAt])
+}
+
+model TechnicalSheet {
+  id             String   @id @default(cuid())
+  restaurantId   String
+  code           String
+  name           String
+  commercialName String?
+  category       String?
+  sector         String?
+  productId      String?  @unique
+  isActive       Boolean  @default(true)
+  createdAt      DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime @updatedAt @db.Timestamptz(3)
+
+  restaurant Restaurant               @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  product    Product?                 @relation(fields: [productId], references: [id])
+  revisions  TechnicalSheetRevision[]
+
+  @@unique([restaurantId, code])
+  @@index([restaurantId, name])
+}
+
+model TechnicalSheetRevision {
+  id              String         @id @default(cuid())
+  sheetId         String
+  revisionNumber  Int
+  status          RevisionStatus @default(DRAFT)
+  yieldWeight     Decimal?       @db.Decimal(12, 4)
+  yieldUnit       Unit           @default(KG)
+  standardPortion Decimal?       @db.Decimal(12, 4)
+  portionUnit     Unit           @default(G)
+  plannedPortions Int?
+  leftoverPolicy  LeftoverPolicy @default(ALL_TO_PORTIONS)
+  packagingCost   Decimal?       @db.Decimal(12, 4)
+  otherCosts      Decimal?       @db.Decimal(12, 4)
+  changeReason    String?
+  notes           String?
+  createdBy       String
+  approvedBy      String?
+  approvedAt      DateTime?      @db.Timestamptz(3)
+  validFrom       DateTime?      @db.Timestamptz(3)
+  supersededAt    DateTime?      @db.Timestamptz(3)
+  createdAt       DateTime       @default(now()) @db.Timestamptz(3)
+  updatedAt       DateTime       @updatedAt @db.Timestamptz(3)
+
+  sheet           TechnicalSheet @relation(fields: [sheetId], references: [id], onDelete: Cascade)
+  createdByUser   User           @relation("RevisionCreatedBy", fields: [createdBy], references: [id])
+  approvedByUser  User?          @relation("RevisionApprovedBy", fields: [approvedBy], references: [id])
+  items           SheetItem[]    @relation("Items")
+  subrecipeItems  SheetItem[]    @relation("SubrecipeItems")
+  steps           SheetStep[]
+  allergens       SheetAllergen[]
+
+  @@unique([sheetId, revisionNumber])
+}
+
+model SheetItem {
+  id                  String         @id @default(cuid())
+  revisionId          String
+  sortOrder           Int            @default(0)
+  kind                SheetItemKind
+  ingredientId        String?
+  subrecipeRevisionId String?
+  base                MeasurementBase
+  quantity            Decimal        @db.Decimal(12, 4)
+  unit                Unit
+  fc                  Decimal?       @db.Decimal(10, 6)
+  fco                 Decimal?       @db.Decimal(10, 6)
+  notes               String?
+
+  revision          TechnicalSheetRevision  @relation("Items", fields: [revisionId], references: [id], onDelete: Cascade)
+  ingredient        Ingredient?            @relation(fields: [ingredientId], references: [id])
+  subrecipeRevision TechnicalSheetRevision? @relation("SubrecipeItems", fields: [subrecipeRevisionId], references: [id])
+
+  @@index([revisionId, sortOrder])
+}
+
+model SheetStep {
+  id            String  @id @default(cuid())
+  revisionId    String
+  sortOrder     Int     @default(0)
+  procedure     String
+  parameter     String?
+  controlPoint  String?
+  criterion     String?
+  responsible   String?
+  equipment     String?
+  notes         String?
+
+  revision TechnicalSheetRevision @relation(fields: [revisionId], references: [id], onDelete: Cascade)
+
+  @@index([revisionId, sortOrder])
+}
+
+model SheetAllergen {
+  id                     String  @id @default(cuid())
+  revisionId             String
+  name                   String
+  sourceItemId           String?
+  crossContaminationRisk Boolean @default(false)
+  notes                  String?
+
+  revision TechnicalSheetRevision @relation(fields: [revisionId], references: [id], onDelete: Cascade)
+}
+
+model AuditLog {
+  id           String   @id @default(cuid())
+  restaurantId String
+  userId       String
+  entity       String
+  entityId     String
+  action       String
+  before       Json?
+  after        Json?
+  at           DateTime @db.Timestamptz(3) @default(now())
+
+  @@index([restaurantId, entity, entityId, at])
 }
