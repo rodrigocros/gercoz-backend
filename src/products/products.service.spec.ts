@@ -107,6 +107,11 @@ describe('ProductsService', () => {
     it('não encontra produto de outro restaurante', async () => {
       mockPrisma.product.findFirst.mockResolvedValue(null);
       await expect(service.findOne('p1', 'rest-2')).rejects.toBeInstanceOf(NotFoundException);
+      expect(mockPrisma.product.findFirst).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({ id: 'p1', restaurantId: 'rest-2' }),
+        }),
+      );
     });
   });
 
