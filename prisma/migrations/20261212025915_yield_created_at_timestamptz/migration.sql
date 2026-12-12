@@ -1,0 +1,5 @@
+-- AlterTable
+ALTER TABLE "YieldFactor" ALTER COLUMN "createdAt" SET DATA TYPE TIMESTAMPTZ(3);
+
+-- AlterTable
+ALTER TABLE "YieldTrial" ALTER COLUMN "createdAt" SET DATA TYPE TIMESTAMPTZ(3);
