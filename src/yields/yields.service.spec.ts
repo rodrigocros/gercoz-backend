@@ -119,6 +119,18 @@ describe('YieldsService — fatores', () => {
     expect(mockPrisma.yieldFactor.update).not.toHaveBeenCalled();
   });
 
+  it('recusa editar fator inativo', async () => {
+    mockPrisma.yieldFactor.findFirst.mockResolvedValue({
+      ...factorFixture,
+      status: FactorStatus.INACTIVE,
+    });
+
+    await expect(
+      service.updateFactor('factor-1', { value: 0.8 }, 'rest-1'),
+    ).rejects.toThrow(ConflictException);
+    expect(mockPrisma.yieldFactor.update).not.toHaveBeenCalled();
+  });
+
   it('aprova fator gravando autor e data', async () => {
     mockPrisma.yieldFactor.findFirst.mockResolvedValue(factorFixture);
     mockPrisma.yieldFactor.update.mockResolvedValue({
