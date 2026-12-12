@@ -117,8 +117,8 @@ Nenhum total de lote é recalculado no cliente: aderência, desvio, conformes, s
 - Prévia de compra: chama `calculate` com `revisionId` + meta; tabela com insumo, unidade e quantidade;
   insumos sem preço marcados com aviso (nunca zero).
 - Criar envia `code`, `sheetRevisionId` e a meta escolhida. Resposta é o detalhe do lote; a tela navega para
-  `/producao/[id]`. Se o backend devolver um lote já existente (idempotência por código), a tela navega e avisa
-  que abriu o lote existente.
+  `/producao/[id]`. Se o código já existir, o backend devolve o lote existente (idempotência) e a tela apenas
+  abre esse lote; o status na bancada deixa claro o estado.
 
 ### 4.3 `/producao/[id]` — bancada
 
@@ -180,9 +180,10 @@ Ações por status (ver `allowedActions`):
 
 - `CalculateDto` ganha `plannedPortions` (inteiro ≥ 1) e `plannedWeight` (número > 0) opcionais.
 - Enviar os dois → 400 "Informe porções ou peso, mas não ambos".
-- A meta substitui apenas o alvo do cálculo: `targetUseful` e `scale` refletem a meta; `purchaseNeeds` são
-  recalculadas para ela. `plannedPortions` (meta por porções) ou `yieldWeight` (meta por peso) no retorno
-  refletem o valor efetivo usado; os demais campos da revisão não mudam.
+- A meta substitui apenas o alvo do cálculo: `targetUseful`, `scale`, `costTotal`, `purchaseNeeds` e
+  `costPerPortion` refletem a meta; `yieldWeight` continua sendo o rendimento declarado da revisão (denominador
+  da escala) e `leftover` continua sendo a sobra da revisão. `plannedPortions` no retorno reflete a meta em
+  porções quando ela foi informada; com meta em peso, `costPerPortion` e `plannedPortions` voltam nulos.
 - Sem meta, comportamento atual inalterado.
 - Porções exigem `standardPortion`; peso é interpretado na `yieldUnit` da revisão. Ausência da base → 400 do
   motor de cálculo existente.
