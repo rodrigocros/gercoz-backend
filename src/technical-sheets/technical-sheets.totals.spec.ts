@@ -1,10 +1,15 @@
 import {
+  FactorKind,
+  FactorStatus,
   LeftoverPolicy,
   MeasurementBase,
   SheetItemKind,
   Unit,
 } from '@prisma/client';
+import { Test, TestingModule } from '@nestjs/testing';
 import { CalculationError, UnitConversionError } from './calculation/units';
+import { TechnicalSheetsService } from './technical-sheets.service';
+import { PrismaService } from '../common/prisma.service';
 import { computeTotals } from './technical-sheets.totals';
 import {
   TotalsIngredient,
@@ -376,5 +381,81 @@ describe('computeTotals', () => {
       expect(totals.costPerPortion).toBeNull();
       expect(totals.costTotal).toBeCloseTo(72);
     });
+  });
+});
+
+describe('TechnicalSheetsService — prévia de cálculo', () => {
+  const mockPrisma = {
+    ingredient: { findFirst: jest.fn() },
+    yieldFactor: { findFirst: jest.fn() },
+    technicalSheetRevision: { findFirst: jest.fn() },
+  };
+
+  let service: TechnicalSheetsService;
+
+  beforeEach(async () => {
+    jest.resetAllMocks();
+
+    const module: TestingModule = await Test.createTestingModule({
+      providers: [
+        TechnicalSheetsService,
+        { provide: PrismaService, useValue: mockPrisma },
+      ],
+    }).compile();
+    service = module.get<TechnicalSheetsService>(TechnicalSheetsService);
+  });
+
+  it('resolve fatores aprovados na prévia de conteúdo sem FC/FCo', async () => {
+    mockPrisma.ingredient.findFirst.mockResolvedValue({
+      id: 'ing-1',
+      restaurantId: 'rest-1',
+      name: 'Frango',
+      unit: Unit.KG,
+      costPrice: 5.5,
+    });
+    mockPrisma.yieldFactor.findFirst
+      .mockResolvedValueOnce({
+        id: 'f-fc',
+        kind: FactorKind.FC,
+        value: 1.1,
+        status: FactorStatus.APPROVED,
+        ingredientId: 'ing-1',
+        validFrom: null,
+        validTo: null,
+      })
+      .mockResolvedValueOnce({
+        id: 'f-fco',
+        kind: FactorKind.FCO,
+        value: 0.72,
+        status: FactorStatus.APPROVED,
+        ingredientId: 'ing-1',
+        validFrom: null,
+        validTo: null,
+      });
+
+    const result = await service.calculate(
+      {
+        revision: {
+          yieldWeight: 3.6,
+          yieldUnit: Unit.KG,
+          standardPortion: 150,
+          portionUnit: Unit.G,
+          plannedPortions: 24,
+          items: [
+            {
+              kind: SheetItemKind.INGREDIENT,
+              ingredientId: 'ing-1',
+              base: MeasurementBase.PC,
+              quantity: 3.6,
+              unit: Unit.KG,
+            },
+          ],
+        },
+      },
+      'rest-1',
+    );
+
+    expect(result.costTotal).toBeCloseTo(19.8, 6);
+    expect(result.purchaseNeeds[0].quantity).toBeCloseTo(5.5, 6);
   });
 });

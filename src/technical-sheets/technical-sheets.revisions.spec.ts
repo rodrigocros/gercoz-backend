@@ -5,6 +5,8 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import {
+  FactorKind,
+  FactorStatus,
   LeftoverPolicy,
   MeasurementBase,
   RevisionStatus,
@@ -123,6 +125,7 @@ const mockPrisma = {
   sheetStep: { createMany: jest.fn(), deleteMany: jest.fn() },
   sheetAllergen: { createMany: jest.fn(), deleteMany: jest.fn() },
   ingredient: { findFirst: jest.fn() },
+  yieldFactor: { findFirst: jest.fn(), findMany: jest.fn() },
   $transaction: jest.fn(),
 };
 
@@ -134,6 +137,8 @@ describe('TechnicalSheetsService — revisões', () => {
     mockPrisma.$transaction.mockImplementation(async (cb: any) =>
       cb(mockPrisma),
     );
+    // Caminho de gravação sempre checa ciclos ao final do replace.
+    mockPrisma.sheetItem.findMany.mockResolvedValue([]);
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
@@ -467,6 +472,192 @@ describe('TechnicalSheetsService — revisões', () => {
         service.updateRevision('sheet-1', 'rev-x', { notes: 'X' }, 'rest-2'),
       ).rejects.toThrow(NotFoundException);
     });
+
+    it('preenche FC e FCo de fatores aprovados vigentes do insumo', async () => {
+      mockPrisma.technicalSheetRevision.findFirst
+        .mockResolvedValueOnce(draftFixture)
+        .mockResolvedValueOnce(detailedRevision);
+      mockPrisma.ingredient.findFirst.mockResolvedValue({
+        id: 'ing-1',
+        restaurantId: 'rest-1',
+        unit: Unit.KG,
+        costPrice: 5.5,
+      });
+      mockPrisma.yieldFactor.findFirst
+        .mockResolvedValueOnce({
+          id: 'factor-fc',
+          restaurantId: 'rest-1',
+          ingredientId: 'ing-1',
+          kind: FactorKind.FC,
+          value: 1.1,
+          status: FactorStatus.APPROVED,
+          validFrom: null,
+          validTo: null,
+        })
+        .mockResolvedValueOnce({
+          id: 'factor-fco',
+          restaurantId: 'rest-1',
+          ingredientId: 'ing-1',
+          kind: FactorKind.FCO,
+          value: 0.72,
+          status: FactorStatus.APPROVED,
+          validFrom: null,
+          validTo: null,
+        });
+
+      await service.updateRevision(
+        'sheet-1',
+        'rev-1',
+        {
+          items: [
+            {
+              kind: SheetItemKind.INGREDIENT,
+              ingredientId: 'ing-1',
+              base: MeasurementBase.PC,
+              quantity: 1,
+              unit: Unit.KG,
+            },
+          ],
+        },
+        'rest-1',
+      );
+
+      const data = mockPrisma.sheetItem.createMany.mock.calls[0][0].data;
+      expect(data[0]).toEqual(
+        expect.objectContaining({
+          fc: 1.1,
+          fco: 0.72,
+          factorId: 'factor-fc',
+          fcoFactorId: 'factor-fco',
+          factorSource: 'FACTOR',
+        }),
+      );
+    });
+
+    it('preserva FC/FCo manuais e não consulta fator', async () => {
+      mockPrisma.technicalSheetRevision.findFirst
+        .mockResolvedValueOnce(draftFixture)
+        .mockResolvedValueOnce(detailedRevision);
+      mockPrisma.ingredient.findFirst.mockResolvedValue({
+        id: 'ing-1',
+        restaurantId: 'rest-1',
+        unit: Unit.KG,
+        costPrice: 5.5,
+      });
+
+      await service.updateRevision(
+        'sheet-1',
+        'rev-1',
+        {
+          items: [
+            {
+              kind: SheetItemKind.INGREDIENT,
+              ingredientId: 'ing-1',
+              base: MeasurementBase.PC,
+              quantity: 1,
+              unit: Unit.KG,
+              fc: 1.2,
+              fco: 0.8,
+            },
+          ],
+        },
+        'rest-1',
+      );
+
+      expect(mockPrisma.yieldFactor.findFirst).not.toHaveBeenCalled();
+      const data = mockPrisma.sheetItem.createMany.mock.calls[0][0].data;
+      expect(data[0]).toEqual(
+        expect.objectContaining({
+          fc: 1.2,
+          fco: 0.8,
+          factorId: null,
+          fcoFactorId: null,
+          factorSource: 'MANUAL',
+        }),
+      );
+    });
+
+    it('não inventa fator para item sem fator aprovado', async () => {
+      mockPrisma.technicalSheetRevision.findFirst
+        .mockResolvedValueOnce(draftFixture)
+        .mockResolvedValueOnce(detailedRevision);
+      mockPrisma.ingredient.findFirst.mockResolvedValue({
+        id: 'ing-1',
+        restaurantId: 'rest-1',
+        unit: Unit.KG,
+        costPrice: 5.5,
+      });
+      mockPrisma.yieldFactor.findFirst.mockResolvedValue(null);
+
+      await service.updateRevision(
+        'sheet-1',
+        'rev-1',
+        {
+          items: [
+            {
+              kind: SheetItemKind.INGREDIENT,
+              ingredientId: 'ing-1',
+              base: MeasurementBase.PL,
+              quantity: 1,
+              unit: Unit.KG,
+            },
+          ],
+        },
+        'rest-1',
+      );
+
+      const data = mockPrisma.sheetItem.createMany.mock.calls[0][0].data;
+      expect(data[0]).toEqual(
+        expect.objectContaining({
+          fc: null,
+          fco: null,
+          factorId: null,
+          factorSource: null,
+        }),
+      );
+    });
+
+    it('recusa fator explícito de tipo diferente do campo', async () => {
+      mockPrisma.technicalSheetRevision.findFirst.mockResolvedValueOnce(
+        draftFixture,
+      );
+      mockPrisma.ingredient.findFirst.mockResolvedValue({
+        id: 'ing-1',
+        restaurantId: 'rest-1',
+        unit: Unit.KG,
+        costPrice: 5.5,
+      });
+      mockPrisma.yieldFactor.findFirst.mockResolvedValue({
+        id: 'factor-fco',
+        restaurantId: 'rest-1',
+        ingredientId: 'ing-1',
+        kind: FactorKind.FCO,
+        value: 0.72,
+        status: FactorStatus.APPROVED,
+        validFrom: null,
+        validTo: null,
+      });
+
+      await expect(
+        service.updateRevision(
+          'sheet-1',
+          'rev-1',
+          {
+            items: [
+              {
+                kind: SheetItemKind.INGREDIENT,
+                ingredientId: 'ing-1',
+                base: MeasurementBase.PL,
+                quantity: 1,
+                unit: Unit.KG,
+                factorId: 'factor-fco',
+              },
+            ],
+          },
+          'rest-1',
+        ),
+      ).rejects.toThrow(BadRequestException);
+    });
   });
 
   describe('validação de itens', () => {
@@ -727,6 +918,8 @@ describe('TechnicalSheetsService — revisões', () => {
                   sheet: { select: { id: true, code: true, name: true } },
                 },
               },
+              factor: true,
+              fcoFactor: true,
             },
           },
           steps: { orderBy: { sortOrder: 'asc' } },

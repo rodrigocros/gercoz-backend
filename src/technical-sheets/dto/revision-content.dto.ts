@@ -29,6 +29,8 @@ export class SheetItemDto {
   @IsEnum(Unit) unit: Unit;
   @IsOptional() @ToNumber() @IsNumber() @IsPositive() fc?: number;
   @IsOptional() @ToNumber() @IsNumber() @IsPositive() fco?: number;
+  @IsOptional() @IsString() factorId?: string;
+  @IsOptional() @IsString() fcoFactorId?: string;
   @IsOptional() @IsString() notes?: string;
 }
 

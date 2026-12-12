@@ -5,6 +5,8 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import {
+  FactorKind,
+  FactorStatus,
   LeftoverPolicy,
   MeasurementBase,
   Prisma,
@@ -107,6 +109,8 @@ export class TechnicalSheetsService {
         subrecipeRevision: {
           include: { sheet: { select: { id: true, code: true, name: true } } },
         },
+        factor: true,
+        fcoFactor: true,
       },
     },
     steps: { orderBy: { sortOrder: 'asc' as const } },
@@ -618,13 +622,19 @@ export class TechnicalSheetsService {
         });
         if (!ingredient) throw new NotFoundException('Insumo não encontrado');
 
+        const factors = await this.resolveItemFactors(
+          this.prisma,
+          item,
+          restaurantId,
+        );
+
         items.push({
           kind: item.kind,
           base: item.base,
           quantity: item.quantity,
           unit: item.unit,
-          fc: item.fc ?? null,
-          fco: item.fco ?? null,
+          fc: factors.fc,
+          fco: factors.fco,
           ingredient: {
             id: ingredient.id,
             name: ingredient.name,
@@ -880,6 +890,150 @@ export class TechnicalSheetsService {
     }
   }
 
+  private async resolveItemFactors(
+    db: Pick<Prisma.TransactionClient, 'yieldFactor'>,
+    item: SheetItemDto,
+    restaurantId: string,
+  ): Promise<{
+    fc: number | null;
+    fco: number | null;
+    factorId: string | null;
+    fcoFactorId: string | null;
+    factorSource: 'FACTOR' | 'MANUAL' | 'MIXED' | null;
+  }> {
+    if (item.kind !== SheetItemKind.INGREDIENT || !item.ingredientId) {
+      const fc = item.fc ?? null;
+      const fco = item.fco ?? null;
+      return {
+        fc,
+        fco,
+        factorId: null,
+        fcoFactorId: null,
+        factorSource: fc !== null || fco !== null ? 'MANUAL' : null,
+      };
+    }
+
+    const ingredientId = item.ingredientId;
+    const now = new Date();
+
+    // Sequencial de propósito: os testes enfileiram os mocks na ordem FC, FCo.
+    const fc = await this.resolveItemFactorField(db, {
+      restaurantId,
+      ingredientId,
+      kind: FactorKind.FC,
+      explicitId: item.factorId,
+      manualValue: item.fc ?? null,
+      automatic:
+        item.base === MeasurementBase.PL || item.base === MeasurementBase.PC,
+      now,
+    });
+    const fco = await this.resolveItemFactorField(db, {
+      restaurantId,
+      ingredientId,
+      kind: FactorKind.FCO,
+      explicitId: item.fcoFactorId,
+      manualValue: item.fco ?? null,
+      automatic: item.base === MeasurementBase.PC,
+      now,
+    });
+
+    return {
+      fc: fc.value,
+      fco: fco.value,
+      factorId: fc.factorId,
+      fcoFactorId: fco.factorId,
+      factorSource: this.factorSourceOf(fc.origin, fco.origin),
+    };
+  }
+
+  private async resolveItemFactorField(
+    db: Pick<Prisma.TransactionClient, 'yieldFactor'>,
+    params: {
+      restaurantId: string;
+      ingredientId: string;
+      kind: FactorKind;
+      explicitId?: string;
+      manualValue: number | null;
+      automatic: boolean;
+      now: Date;
+    },
+  ): Promise<{
+    value: number | null;
+    factorId: string | null;
+    origin: 'FACTOR' | 'MANUAL' | null;
+  }> {
+    // Valor explícito no payload sempre vence e não consulta fator.
+    if (params.manualValue !== null) {
+      return { value: params.manualValue, factorId: null, origin: 'MANUAL' };
+    }
+
+    if (params.explicitId) {
+      const factor = await db.yieldFactor.findFirst({
+        where: { id: params.explicitId, restaurantId: params.restaurantId },
+      });
+      if (!factor) throw new NotFoundException('Fator não encontrado');
+      if (factor.status !== FactorStatus.APPROVED)
+        throw new BadRequestException('Fator precisa estar aprovado');
+      if (!this.isFactorInWindow(factor, params.now))
+        throw new BadRequestException('Fator fora de vigência');
+      if (factor.kind !== params.kind)
+        throw new BadRequestException('Tipo de fator incompatível');
+      if (factor.ingredientId && factor.ingredientId !== params.ingredientId)
+        throw new BadRequestException('Fator não pertence ao insumo');
+      return {
+        value: Number(factor.value),
+        factorId: factor.id,
+        origin: 'FACTOR',
+      };
+    }
+
+    if (!params.automatic) {
+      return { value: null, factorId: null, origin: null };
+    }
+
+    const factor = await db.yieldFactor.findFirst({
+      where: {
+        restaurantId: params.restaurantId,
+        ingredientId: params.ingredientId,
+        status: FactorStatus.APPROVED,
+        kind: params.kind,
+        AND: [
+          { OR: [{ validFrom: null }, { validFrom: { lte: params.now } }] },
+          { OR: [{ validTo: null }, { validTo: { gte: params.now } }] },
+        ],
+      },
+      orderBy: [{ approvedAt: 'desc' }, { createdAt: 'desc' }],
+    });
+    if (!factor) return { value: null, factorId: null, origin: null };
+
+    return {
+      value: Number(factor.value),
+      factorId: factor.id,
+      origin: 'FACTOR',
+    };
+  }
+
+  private isFactorInWindow(
+    factor: { validFrom: Date | null; validTo: Date | null },
+    now: Date,
+  ): boolean {
+    if (factor.validFrom && factor.validFrom > now) return false;
+    if (factor.validTo && factor.validTo < now) return false;
+    return true;
+  }
+
+  private factorSourceOf(
+    fcOrigin: 'FACTOR' | 'MANUAL' | null,
+    fcoOrigin: 'FACTOR' | 'MANUAL' | null,
+  ): 'FACTOR' | 'MANUAL' | 'MIXED' | null {
+    const hasFactor = fcOrigin === 'FACTOR' || fcoOrigin === 'FACTOR';
+    const hasManual = fcOrigin === 'MANUAL' || fcoOrigin === 'MANUAL';
+
+    if (!hasFactor && !hasManual) return null;
+    if (hasFactor && hasManual) return 'MIXED';
+    return hasFactor ? 'FACTOR' : 'MANUAL';
+  }
+
   private async buildSheetItem(
     tx: Prisma.TransactionClient,
     revisionId: string,
@@ -903,6 +1057,8 @@ export class TechnicalSheetsService {
       if (dimensionOf(item.unit) !== dimensionOf(ingredient.unit))
         throw new BadRequestException('Unidade incompatível com o insumo');
 
+      const factors = await this.resolveItemFactors(tx, item, restaurantId);
+
       return {
         revisionId,
         sortOrder,
@@ -912,8 +1068,7 @@ export class TechnicalSheetsService {
         base: item.base,
         quantity: item.quantity,
         unit: item.unit,
-        fc: item.fc ?? null,
-        fco: item.fco ?? null,
+        ...factors,
         notes: item.notes ?? null,
       };
     }
@@ -934,6 +1089,8 @@ export class TechnicalSheetsService {
     if (dimensionOf(item.unit) !== dimensionOf(subrecipe.yieldUnit))
       throw new BadRequestException('Unidade incompatível com a subreceita');
 
+    const factors = await this.resolveItemFactors(tx, item, restaurantId);
+
     return {
       revisionId,
       sortOrder,
@@ -943,8 +1100,7 @@ export class TechnicalSheetsService {
       base: item.base,
       quantity: item.quantity,
       unit: item.unit,
-      fc: item.fc ?? null,
-      fco: item.fco ?? null,
+      ...factors,
       notes: item.notes ?? null,
     };
   }
