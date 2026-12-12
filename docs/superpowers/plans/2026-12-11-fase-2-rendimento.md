@@ -1128,6 +1128,7 @@ Expected: FAIL — `factorId`/`fcoFactorId` não existem no DTO e fatores não s
 - Em `buildSheetItem`, substituir o uso direto de `item.fc`/`item.fco` pela chamada a `resolveItemFactors(tx, item, restaurantId)` e gravar `fc`, `fco`, `factorId`, `fcoFactorId`, `factorSource`. Manter as validações de unidade/insumo existentes.
 - Em `resolveItemFactors`:
   - Item sem insumo (subreceita) → devolve `fc/fco` do payload, ids nulos, `factorSource` `MANUAL` se algum valor veio, senão `null`.
+  - Buscar fator automático apenas para os campos relevantes à base: `PB` nenhum, `PL` só `fc`, `PC` `fc` e `fco`. Valores manuais do payload continuam honrados em qualquer base.
   - Para cada campo `fc`/`fco`: se o payload trouxe valor, é manual; senão buscar fator:
     - explícito (`factorId` para FC, `fcoFactorId` para FCO): carregar scoped; se não existe → 404; se `status !== APPROVED` → 400 `Fator precisa estar aprovado`; se fora da vigência → 400 `Fator fora de vigência`; se `kind` não corresponde ao campo → 400 `Tipo de fator incompatível`; se `ingredientId` preenchido e diferente do item → 400 `Fator não pertence ao insumo`.
     - automático: `findFirst` com `restaurantId`, `ingredientId`, `status: APPROVED`, `kind` correspondente, janela de vigência (`validFrom` nulo ou ≤ agora; `validTo` nulo ou ≥ agora), `orderBy: [{ approvedAt: 'desc' }, { createdAt: 'desc' }]`.
