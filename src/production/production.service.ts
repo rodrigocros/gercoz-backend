@@ -14,6 +14,7 @@ import { CreateControlDto } from './dto/create-control.dto';
 import { CreateProductionOrderDto } from './dto/create-production-order.dto';
 import { UpdateConsumptionDto } from './dto/update-consumption.dto';
 import { UpdateProductionOrderDto } from './dto/update-production-order.dto';
+import { buildOrderCsv } from './production.csv';
 import { consumptionCost, summarizeLot } from './production.calculation';
 import {
   ProductionConsumptionDetail,
@@ -132,6 +133,10 @@ export class ProductionService {
     });
     if (!order) throw new NotFoundException('Lote não encontrado');
     return this.toDetail(order);
+  }
+
+  async exportCsv(id: string, restaurantId: string): Promise<string> {
+    return buildOrderCsv(await this.findOne(id, restaurantId));
   }
 
   async update(

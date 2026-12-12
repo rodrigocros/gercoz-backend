@@ -249,6 +249,17 @@ describe('ProductionService — criação e leitura', () => {
       NotFoundException,
     );
   });
+
+  it('exporta o lote e não vaza outro restaurante', async () => {
+    mockPrisma.productionOrder.findFirst.mockResolvedValue(orderFixture());
+    const csv = await service.exportCsv('order-1', 'rest-1');
+    expect(csv).toContain('LOTE-1');
+
+    mockPrisma.productionOrder.findFirst.mockResolvedValue(null);
+    await expect(service.exportCsv('order-1', 'rest-2')).rejects.toThrow(
+      NotFoundException,
+    );
+  });
 });
 
 describe('ProductionService — ciclo', () => {

@@ -4,6 +4,7 @@ import {
   Controller,
   Delete,
   Get,
+  Header,
   HttpCode,
   HttpStatus,
   Param,
@@ -163,6 +164,20 @@ export class ProductionController {
       user.userId,
       user.restaurantId,
     );
+  }
+
+  @Get(':id/export')
+  @Roles(UserRole.ADMIN, UserRole.CHEF, UserRole.COOK)
+  @Header('Content-Type', 'text/csv; charset=utf-8')
+  async exportCsv(
+    @Param('id') id: string,
+    @Query('format') format: string | undefined,
+    @CurrentUser() user: { restaurantId: string },
+  ) {
+    if (format !== undefined && format !== 'csv') {
+      throw new BadRequestException('Formato de exportação não suportado');
+    }
+    return this.productionService.exportCsv(id, user.restaurantId);
   }
 
   @Post(':id/correct')
