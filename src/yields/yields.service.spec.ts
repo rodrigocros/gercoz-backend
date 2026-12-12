@@ -1,5 +1,9 @@
 import { Test, TestingModule } from '@nestjs/testing';
-import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  NotFoundException,
+} from '@nestjs/common';
 import { FactorKind, FactorStatus } from '@prisma/client';
 import { YieldsService } from './yields.service';
 import { PrismaService } from '../common/prisma.service';
@@ -29,11 +33,17 @@ const factorFixture = {
 
 const mockPrisma = {
   ingredient: { findFirst: jest.fn() },
+  technicalSheetRevision: { findFirst: jest.fn() },
   yieldFactor: {
     findMany: jest.fn(),
     findFirst: jest.fn(),
     create: jest.fn(),
     update: jest.fn(),
+  },
+  yieldTrial: {
+    findMany: jest.fn(),
+    findFirst: jest.fn(),
+    create: jest.fn(),
   },
 };
 
@@ -43,7 +53,10 @@ describe('YieldsService — fatores', () => {
   beforeEach(async () => {
     jest.resetAllMocks();
     const module: TestingModule = await Test.createTestingModule({
-      providers: [YieldsService, { provide: PrismaService, useValue: mockPrisma }],
+      providers: [
+        YieldsService,
+        { provide: PrismaService, useValue: mockPrisma },
+      ],
     }).compile();
     service = module.get<YieldsService>(YieldsService);
   });
@@ -57,13 +70,20 @@ describe('YieldsService — fatores', () => {
     );
 
     expect(mockPrisma.yieldFactor.findMany).toHaveBeenCalledWith({
-      where: { restaurantId: 'rest-1', ingredientId: 'ing-1', status: FactorStatus.APPROVED },
+      where: {
+        restaurantId: 'rest-1',
+        ingredientId: 'ing-1',
+        status: FactorStatus.APPROVED,
+      },
       orderBy: { createdAt: 'desc' },
     });
   });
 
   it('cria fator como REFERENCE com restaurante e autor do chamador', async () => {
-    mockPrisma.ingredient.findFirst.mockResolvedValue({ id: 'ing-1', restaurantId: 'rest-1' });
+    mockPrisma.ingredient.findFirst.mockResolvedValue({
+      id: 'ing-1',
+      restaurantId: 'rest-1',
+    });
     mockPrisma.yieldFactor.create.mockResolvedValue(factorFixture);
 
     await service.createFactor(
@@ -180,5 +200,139 @@ describe('YieldsService — fatores', () => {
     await expect(
       service.deactivateFactor('factor-x', 'rest-1'),
     ).rejects.toThrow(NotFoundException);
+  });
+});
+
+const trialFixture = {
+  id: 'trial-1',
+  restaurantId: 'rest-1',
+  sheetRevisionId: 'rev-1',
+  ingredientId: 'ing-1',
+  factorId: null,
+  lotCode: 'L-1',
+  performedAt: new Date('2026-02-01'),
+  operator: 'Chef',
+  method: 'Cozimento',
+  equipment: 'Forno',
+  weighingPoint: 'PC',
+  pb: 5.5,
+  pl: 5,
+  pc: 3.6,
+  trimmings: null,
+  broth: null,
+  fc: 1.1,
+  fco: 0.72,
+  globalYield: 3.6 / 5.5,
+  notes: null,
+  createdAt: new Date('2026-02-01'),
+};
+
+describe('YieldsService — ensaios', () => {
+  let service: YieldsService;
+
+  beforeEach(async () => {
+    jest.resetAllMocks();
+    const module: TestingModule = await Test.createTestingModule({
+      providers: [
+        YieldsService,
+        { provide: PrismaService, useValue: mockPrisma },
+      ],
+    }).compile();
+    service = module.get<YieldsService>(YieldsService);
+  });
+
+  it('registra ensaio calculando FC, FCo e rendimento global', async () => {
+    mockPrisma.technicalSheetRevision.findFirst.mockResolvedValue({
+      id: 'rev-1',
+    });
+    mockPrisma.ingredient.findFirst.mockResolvedValue({ id: 'ing-1' });
+    mockPrisma.yieldTrial.create.mockResolvedValue(trialFixture);
+
+    await service.createTrial(
+      {
+        sheetRevisionId: 'rev-1',
+        ingredientId: 'ing-1',
+        lotCode: 'L-1',
+        performedAt: '2026-02-01',
+        operator: 'Chef',
+        method: 'Cozimento',
+        equipment: 'Forno',
+        weighingPoint: 'PC',
+        pb: 5.5,
+        pl: 5,
+        pc: 3.6,
+      },
+      'rest-1',
+    );
+
+    expect(mockPrisma.yieldTrial.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        restaurantId: 'rest-1',
+        sheetRevisionId: 'rev-1',
+        ingredientId: 'ing-1',
+        performedAt: new Date('2026-02-01'),
+        pb: 5.5,
+        pl: 5,
+        pc: 3.6,
+        fc: 1.1,
+        fco: 0.72,
+        globalYield: expect.closeTo(3.6 / 5.5, 10),
+      }),
+    });
+  });
+
+  it('recusa ensaio com PL zero antes de gravar', async () => {
+    mockPrisma.ingredient.findFirst.mockResolvedValue({ id: 'ing-1' });
+
+    await expect(
+      service.createTrial(
+        {
+          ingredientId: 'ing-1',
+          performedAt: '2026-02-01',
+          pb: 1,
+          pl: 0,
+          pc: 1,
+        },
+        'rest-1',
+      ),
+    ).rejects.toThrow(BadRequestException);
+    expect(mockPrisma.yieldTrial.create).not.toHaveBeenCalled();
+  });
+
+  it('recusa revisão de outro restaurante com 404', async () => {
+    mockPrisma.technicalSheetRevision.findFirst.mockResolvedValue(null);
+
+    await expect(
+      service.createTrial(
+        {
+          sheetRevisionId: 'rev-x',
+          performedAt: '2026-02-01',
+          pb: 1,
+          pl: 1,
+          pc: 1,
+        },
+        'rest-2',
+      ),
+    ).rejects.toThrow(NotFoundException);
+    expect(mockPrisma.yieldTrial.create).not.toHaveBeenCalled();
+  });
+
+  it('lista ensaios escopados ao restaurante', async () => {
+    mockPrisma.yieldTrial.findMany.mockResolvedValue([trialFixture]);
+
+    await service.findTrials({ ingredientId: 'ing-1' }, 'rest-1');
+
+    expect(mockPrisma.yieldTrial.findMany).toHaveBeenCalledWith({
+      where: { restaurantId: 'rest-1', ingredientId: 'ing-1' },
+      orderBy: { performedAt: 'desc' },
+    });
+  });
+
+  it('detalhe de ensaio de outro restaurante responde 404', async () => {
+    mockPrisma.yieldTrial.findFirst.mockResolvedValue(null);
+
+    await expect(service.findTrial('trial-1', 'rest-2')).rejects.toThrow(
+      NotFoundException,
+    );
   });
 });

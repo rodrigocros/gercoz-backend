@@ -6,8 +6,15 @@ import {
 } from '@nestjs/common';
 import { FactorStatus, Prisma } from '@prisma/client';
 import { PrismaService } from '../common/prisma.service';
+import { CalculationError } from '../technical-sheets/calculation/units';
 import { CreateYieldFactorDto } from './dto/create-yield-factor.dto';
+import { CreateYieldTrialDto } from './dto/create-yield-trial.dto';
 import { UpdateYieldFactorDto } from './dto/update-yield-factor.dto';
+import {
+  computeTrialFactors,
+  TrialFactors,
+  TrialMeasurements,
+} from './yields.calculation';
 
 const MIN_SAMPLE_SIZE = 3;
 
@@ -116,6 +123,75 @@ export class YieldsService {
     });
   }
 
+  async createTrial(dto: CreateYieldTrialDto, restaurantId: string) {
+    if (dto.sheetRevisionId) {
+      const revision = await this.prisma.technicalSheetRevision.findFirst({
+        where: { id: dto.sheetRevisionId, sheet: { restaurantId } },
+      });
+      if (!revision) throw new NotFoundException('Revisão não encontrada');
+    }
+    if (dto.ingredientId) {
+      await this.assertIngredient(dto.ingredientId, restaurantId);
+    }
+    if (dto.factorId) {
+      await this.findFactorOrFail(dto.factorId, restaurantId);
+    }
+
+    const factors = this.computeTrialFactorsOrFail({
+      pb: dto.pb,
+      pl: dto.pl,
+      pc: dto.pc,
+    });
+
+    return this.prisma.yieldTrial.create({
+      data: {
+        restaurantId,
+        sheetRevisionId: dto.sheetRevisionId ?? null,
+        ingredientId: dto.ingredientId ?? null,
+        factorId: dto.factorId ?? null,
+        lotCode: dto.lotCode ?? null,
+        performedAt: new Date(dto.performedAt),
+        operator: dto.operator ?? null,
+        method: dto.method ?? null,
+        equipment: dto.equipment ?? null,
+        weighingPoint: dto.weighingPoint ?? null,
+        pb: dto.pb,
+        pl: dto.pl,
+        pc: dto.pc,
+        trimmings: dto.trimmings ?? null,
+        broth: dto.broth ?? null,
+        fc: factors.fc,
+        fco: factors.fco,
+        globalYield: factors.globalYield,
+        notes: dto.notes ?? null,
+      },
+    });
+  }
+
+  async findTrials(
+    query: { sheetRevisionId?: string; ingredientId?: string },
+    restaurantId: string,
+  ) {
+    return this.prisma.yieldTrial.findMany({
+      where: {
+        restaurantId,
+        ...(query.sheetRevisionId
+          ? { sheetRevisionId: query.sheetRevisionId }
+          : {}),
+        ...(query.ingredientId ? { ingredientId: query.ingredientId } : {}),
+      },
+      orderBy: { performedAt: 'desc' },
+    });
+  }
+
+  async findTrial(id: string, restaurantId: string) {
+    const trial = await this.prisma.yieldTrial.findFirst({
+      where: { id, restaurantId },
+    });
+    if (!trial) throw new NotFoundException('Ensaio não encontrado');
+    return trial;
+  }
+
   private async findFactorOrFail(id: string, restaurantId: string) {
     const factor = await this.prisma.yieldFactor.findFirst({
       where: { id, restaurantId },
@@ -128,7 +204,21 @@ export class YieldsService {
     const ingredient = await this.prisma.ingredient.findFirst({
       where: { id: ingredientId, restaurantId },
     });
-    if (!ingredient) throw new NotFoundException('Ingredient não encontrado');
+    if (!ingredient) throw new NotFoundException('Insumo não encontrado');
+  }
+
+  private computeTrialFactorsOrFail(
+    measurements: TrialMeasurements,
+  ): TrialFactors {
+    try {
+      return computeTrialFactors(measurements);
+    } catch (error) {
+      // Massa inválida é entrada inválida, não falha do servidor.
+      if (error instanceof CalculationError) {
+        throw new BadRequestException(error.message);
+      }
+      throw error;
+    }
   }
 
   private toDate(value?: string): Date | null | undefined {

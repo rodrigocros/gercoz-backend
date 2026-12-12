@@ -17,6 +17,7 @@ import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { CreateYieldFactorDto } from './dto/create-yield-factor.dto';
+import { CreateYieldTrialDto } from './dto/create-yield-trial.dto';
 import { UpdateYieldFactorDto } from './dto/update-yield-factor.dto';
 import { YieldsService } from './yields.service';
 
@@ -74,6 +75,37 @@ export class YieldsController {
     @CurrentUser() user: { restaurantId: string },
   ) {
     return this.yieldsService.deactivateFactor(id, user.restaurantId);
+  }
+
+  @Get('trials')
+  async findTrials(
+    @Query() query: { sheetRevisionId?: string; ingredientId?: string },
+    @CurrentUser() user: { restaurantId: string },
+  ) {
+    return this.yieldsService.findTrials(
+      {
+        sheetRevisionId: query.sheetRevisionId,
+        ingredientId: query.ingredientId,
+      },
+      user.restaurantId,
+    );
+  }
+
+  @Post('trials')
+  @HttpCode(HttpStatus.CREATED)
+  async createTrial(
+    @Body() dto: CreateYieldTrialDto,
+    @CurrentUser() user: { restaurantId: string },
+  ) {
+    return this.yieldsService.createTrial(dto, user.restaurantId);
+  }
+
+  @Get('trials/:id')
+  async findTrial(
+    @Param('id') id: string,
+    @CurrentUser() user: { restaurantId: string },
+  ) {
+    return this.yieldsService.findTrial(id, user.restaurantId);
   }
 
   private parseStatus(status?: string): FactorStatus | undefined {
