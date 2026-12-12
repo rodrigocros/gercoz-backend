@@ -353,7 +353,7 @@ git commit -m "feat(yields): add trial aggregation calculation"
   approveFactor(id: string, userId: string, restaurantId: string)
   deactivateFactor(id: string, restaurantId: string)
   ```
-  DTO `CreateYieldFactorDto`: `{ ingredientId?, kind, cut?, method?, equipment?, weighingPoint?, value, source?, sourceRef?, sampleSize?, validFrom?, validTo?, notes? }`; status não é aceito na criação (nasce `REFERENCE`).
+  DTO `CreateYieldFactorDto`: `{ ingredientId?, kind, cut?, method?, equipment?, weighingPoint?, value, source?, sourceRef?, sampleSize?, validFrom?, validTo?, notes? }`; status não é aceito na criação (nasce `REFERENCE`). `value` é obrigatório e precisa ser **maior que zero** (`@IsPositive`); FCo > 1 continua válido, então nada de teto em 1.
 
 - [ ] **Step 1: Escrever os testes que falham**
 
@@ -460,7 +460,11 @@ describe('YieldsService — fatores', () => {
     mockPrisma.ingredient.findFirst.mockResolvedValue(null);
 
     await expect(
-      service.createFactor({ kind: FactorKind.FC, value: 1.1 }, 'user-1', 'rest-2'),
+      service.createFactor(
+        { ingredientId: 'ing-2', kind: FactorKind.FC, value: 1.1 },
+        'user-1',
+        'rest-2',
+      ),
     ).rejects.toThrow(NotFoundException);
     expect(mockPrisma.yieldFactor.create).not.toHaveBeenCalled();
   });
@@ -1128,6 +1132,7 @@ Expected: FAIL — `factorId`/`fcoFactorId` não existem no DTO e fatores não s
     - explícito (`factorId` para FC, `fcoFactorId` para FCO): carregar scoped; se não existe → 404; se `status !== APPROVED` → 400 `Fator precisa estar aprovado`; se fora da vigência → 400 `Fator fora de vigência`; se `kind` não corresponde ao campo → 400 `Tipo de fator incompatível`; se `ingredientId` preenchido e diferente do item → 400 `Fator não pertence ao insumo`.
     - automático: `findFirst` com `restaurantId`, `ingredientId`, `status: APPROVED`, `kind` correspondente, janela de vigência (`validFrom` nulo ou ≤ agora; `validTo` nulo ou ≥ agora), `orderBy: [{ approvedAt: 'desc' }, { createdAt: 'desc' }]`.
   - `factorSource`: ambos de fator → `FACTOR`; ambos manuais → `MANUAL`; misto → `MIXED`; nenhum valor → `null`.
+  - Resolver os dois campos **em sequência** (primeiro `fc`, depois `fco`), nunca em paralelo: os testes enfileiram mocks na ordem FC/FCO com `mockResolvedValueOnce`.
 - Em `totalsFromContent`, chamar `resolveItemFactors(this.prisma as Prisma.TransactionClient, item, restaurantId)` para itens `INGREDIENT` e usar `fc`/`fco` resolvidos no `TotalsItem`. Converte `CalculationError` em 400 como já faz `calculate`.
 - Em `revisionDetailInclude`, adicionar `factor: true` e `fcoFactor: true` no include de `items`.
 
@@ -1175,7 +1180,7 @@ Em `technical-sheets.approval.spec.ts` (mock ganha `yieldFactor: { findMany: jes
 ```ts
 it('recusa aprovar revisão cujo fator foi desativado depois do rascunho', async () => {
   mockPrisma.technicalSheetRevision.findFirst.mockResolvedValue({
-    ...inReviewFixture,
+    ...inReviewRevision,
     items: [{ ...pcItemFixture, factorId: 'factor-fc', fcoFactorId: 'factor-fco', factorSource: 'FACTOR' }],
   });
   mockPrisma.yieldFactor.findMany.mockResolvedValue([
@@ -1199,7 +1204,7 @@ it('recusa aprovar revisão cujo fator foi desativado depois do rascunho', async
 
 it('aprova revisão com fatores aprovados e vigentes', async () => {
   mockPrisma.technicalSheetRevision.findFirst.mockResolvedValue({
-    ...inReviewFixture,
+    ...inReviewRevision,
     items: [{ ...pcItemFixture, factorId: 'factor-fc', fcoFactorId: 'factor-fco', factorSource: 'FACTOR' }],
   });
   mockPrisma.yieldFactor.findMany.mockResolvedValue([
