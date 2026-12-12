@@ -16,6 +16,7 @@ import { MenuModule } from './menu/menu.module';
 import { OrdersModule } from './orders/orders.module';
 import { DashboardModule } from './dashboard/dashboard.module';
 import { TechnicalSheetsModule } from './technical-sheets/technical-sheets.module';
+import { YieldsModule } from './yields/yields.module';
 import { JwtAuthGuard } from './auth/guards/jwt-auth.guard';
 import { RolesGuard } from './auth/guards/roles.guard';
 
@@ -34,6 +35,7 @@ import { RolesGuard } from './auth/guards/roles.guard';
     OrdersModule,
     DashboardModule,
     TechnicalSheetsModule,
+    YieldsModule,
   ],
   controllers: [AppController],
   providers: [
