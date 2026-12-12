@@ -106,7 +106,7 @@ model YieldFactor {
   approvedBy     String?
   approvedAt     DateTime?    @db.Timestamptz(3)
   notes          String?
-  createdAt      DateTime     @default(now())
+  createdAt      DateTime     @default(now()) @db.Timestamptz(3)
 
   restaurant    Restaurant  @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
   ingredient    Ingredient? @relation(fields: [ingredientId], references: [id])
@@ -139,7 +139,7 @@ model YieldTrial {
   fco             Decimal?  @db.Decimal(10, 6)
   globalYield     Decimal?  @db.Decimal(10, 6)
   notes           String?
-  createdAt       DateTime  @default(now())
+  createdAt       DateTime  @default(now()) @db.Timestamptz(3)
 
   restaurant    Restaurant              @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
   sheetRevision TechnicalSheetRevision? @relation(fields: [sheetRevisionId], references: [id])
