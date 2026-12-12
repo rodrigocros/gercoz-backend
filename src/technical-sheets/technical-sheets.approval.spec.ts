@@ -118,6 +118,7 @@ const mockPrisma = {
     createMany: jest.fn(),
   },
   auditLog: { create: jest.fn() },
+  $queryRaw: jest.fn(),
   $transaction: jest.fn(),
 };
 
@@ -134,6 +135,7 @@ describe('TechnicalSheetsService — envio e aprovação', () => {
       count: 0,
     });
     mockPrisma.auditLog.create.mockResolvedValue({ id: 'audit-1' });
+    mockPrisma.$queryRaw.mockResolvedValue([]);
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
@@ -206,6 +208,37 @@ describe('TechnicalSheetsService — envio e aprovação', () => {
   });
 
   describe('approveRevision', () => {
+    it('trava a ficha dentro da transação antes de reler e das escritas dependentes do status', async () => {
+      mockPrisma.technicalSheetRevision.findFirst
+        .mockResolvedValueOnce(inReviewRevision)
+        .mockResolvedValueOnce(approvedRevision);
+      mockPrisma.technicalSheetRevision.update.mockResolvedValue(
+        approvedRevision,
+      );
+
+      await service.approveRevision('sheet-1', 'rev-2', 'user-9', 'rest-1');
+
+      // Um único SELECT ... FOR UPDATE na ficha serializa aprovações concorrentes.
+      expect(mockPrisma.$queryRaw).toHaveBeenCalledTimes(1);
+      const [query, ...values] = mockPrisma.$queryRaw.mock.calls[0];
+      expect(query.join('?')).toContain('FOR UPDATE');
+      expect(values).toEqual(['sheet-1']);
+
+      // A releitura escopada acontece depois do lock, já com o estado confirmado
+      // pela transação concorrente (se houver).
+      expect(mockPrisma.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(
+        mockPrisma.technicalSheetRevision.findFirst.mock.invocationCallOrder[0],
+      );
+      // E o lock precede as escritas que dependem do status relido.
+      expect(mockPrisma.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(
+        mockPrisma.technicalSheetRevision.updateMany.mock
+          .invocationCallOrder[0],
+      );
+      expect(mockPrisma.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(
+        mockPrisma.technicalSheetRevision.update.mock.invocationCallOrder[0],
+      );
+    });
+
     it('aprova uma revisão IN_REVIEW gravando approvedAt, approvedBy, validFrom e supersededAt null', async () => {
       mockPrisma.technicalSheetRevision.findFirst
         .mockResolvedValueOnce(inReviewRevision)
@@ -452,6 +485,27 @@ describe('TechnicalSheetsService — envio e aprovação', () => {
           mockPrisma.technicalSheetRevision.update.mock.calls[0][0].data
             .plannedPortions,
         ).toBe(30);
+      });
+
+      it('rejeita unidades incompatíveis mesmo com plannedPortions já definido', async () => {
+        mockPrisma.technicalSheetRevision.findFirst.mockResolvedValue({
+          ...inReviewRevision,
+          plannedPortions: 24,
+          yieldWeight: 3.6,
+          yieldUnit: Unit.KG,
+          standardPortion: 150,
+          portionUnit: Unit.UN,
+        });
+
+        await expect(
+          service.approveRevision('sheet-1', 'rev-2', 'user-9', 'rest-1'),
+        ).rejects.toThrow(BadRequestException);
+
+        expect(
+          mockPrisma.technicalSheetRevision.updateMany,
+        ).not.toHaveBeenCalled();
+        expect(mockPrisma.technicalSheetRevision.update).not.toHaveBeenCalled();
+        expect(mockPrisma.auditLog.create).not.toHaveBeenCalled();
       });
 
       it('traduz unidade de dimensão incompatível em 400 sem escrever nada', async () => {

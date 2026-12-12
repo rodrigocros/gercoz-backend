@@ -492,6 +492,11 @@ export class TechnicalSheetsService {
     restaurantId: string,
   ) {
     return this.prisma.$transaction(async (tx) => {
+      // Serializa aprovações concorrentes da mesma ficha: o lock na linha pai
+      // faz a segunda transação esperar e reler o estado já confirmado, de modo
+      // que nunca existam duas revisões aprovadas vigentes ao mesmo tempo.
+      await tx.$queryRaw`SELECT id FROM "TechnicalSheet" WHERE id = ${sheetId} FOR UPDATE`;
+
       const revision = await tx.technicalSheetRevision.findFirst({
         where: { id: revisionId, sheetId, sheet: { restaurantId } },
         include: { items: true },
@@ -779,6 +784,10 @@ export class TechnicalSheetsService {
       throw new BadRequestException('Rendimento deve ser maior que zero');
     if (!(Number(revision.standardPortion) > 0))
       throw new BadRequestException('Porção padrão deve ser maior que zero');
+    if (dimensionOf(revision.yieldUnit) !== dimensionOf(revision.portionUnit))
+      throw new BadRequestException(
+        'Unidade de rendimento e unidade de porção são incompatíveis',
+      );
 
     for (const item of revision.items) {
       if (item.base === MeasurementBase.PL && item.fc == null)

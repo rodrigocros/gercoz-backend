@@ -61,6 +61,16 @@ function resolveLeftover(revision: TotalsRevision): number | null {
   );
 }
 
+/**
+ * Ruído de ponto flutuante (ex.: 4.44e-16) não é sobra real: valores
+ * desprezíveis viram zero exato na borda da prévia.
+ */
+const LEFTOVER_EPSILON = 1e-9;
+
+function snapNearZero(value: number): number {
+  return Math.abs(value) < LEFTOVER_EPSILON ? 0 : value;
+}
+
 function addPurchaseNeed(
   accumulator: TotalsAccumulator,
   item: TotalsItem,
@@ -167,7 +177,8 @@ export function computeTotals(revision: TotalsRevision): SheetTotals {
 
   const costTotal =
     accumulator.cost + revision.packagingCost + revision.otherCosts;
-  const leftover = resolveLeftover(revision);
+  const rawLeftover = resolveLeftover(revision);
+  const leftover = rawLeftover === null ? null : snapNearZero(rawLeftover);
   const leftoverValue =
     leftover !== null && leftover > 0
       ? leftover * (costTotal / revision.yieldWeight)

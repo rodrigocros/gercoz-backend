@@ -78,7 +78,8 @@ describe('computeTotals', () => {
       expect(totals.costTotal).toBeCloseTo(72);
       expect(totals.costPerPortion).toBeCloseTo(3);
       expect(totals.costComplete).toBe(true);
-      expect(totals.leftover).toBeCloseTo(0);
+      // 3.6 KG - 24 × 0.15 KG deixa resíduo de ponto flutuante; a prévia expõe 0.
+      expect(totals.leftover).toBe(0);
       expect(totals.missingPrices).toEqual([]);
     });
 
@@ -304,6 +305,8 @@ describe('computeTotals', () => {
       });
 
       expect(allToPortions.leftover).toBeCloseTo(0.05);
+      // Sobra real não é afetada pelo snap de resíduo (~1e-16).
+      expect(allToPortions.leftover).not.toBe(0);
       // custo do item = 3.5 KG * (3.45 / 3.5) * 10 = 34.5
       expect(allToPortions.costPerPortion).toBeCloseTo(34.5 / 23);
       // leftoverValue = 0.05 * (34.5 / 3.5) = ~0.492857
