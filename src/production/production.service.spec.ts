@@ -618,3 +618,75 @@ describe('ProductionService — consumos', () => {
     ).rejects.toThrow(ConflictException);
   });
 });
+
+describe('ProductionService — remoção de consumo', () => {
+  let service: ProductionService;
+  const tx = {
+    productionOrder: { findFirst: jest.fn() },
+    productionConsumption: { deleteMany: jest.fn() },
+  };
+
+  beforeEach(async () => {
+    jest.resetAllMocks();
+    const module = await Test.createTestingModule({
+      providers: [
+        ProductionService,
+        {
+          provide: PrismaService,
+          useValue: {
+            ...mockPrisma,
+            $transaction: jest.fn((callback) => callback(tx)),
+          },
+        },
+      ],
+    }).compile();
+    service = module.get(ProductionService);
+  });
+
+  it('remove consumo de lote em andamento', async () => {
+    tx.productionOrder.findFirst.mockResolvedValue({
+      id: 'order-1',
+      status: ProductionStatus.IN_PROGRESS,
+    });
+    tx.productionConsumption.deleteMany.mockResolvedValue({ count: 1 });
+
+    await expect(
+      service.removeConsumption('order-1', 'cons-1', 'rest-1'),
+    ).resolves.toBeUndefined();
+
+    expect(tx.productionConsumption.deleteMany).toHaveBeenCalledWith({
+      where: { id: 'cons-1', orderId: 'order-1' },
+    });
+  });
+
+  it('não encontra lote na remoção de consumo', async () => {
+    tx.productionOrder.findFirst.mockResolvedValue(null);
+
+    await expect(
+      service.removeConsumption('order-1', 'cons-1', 'rest-2'),
+    ).rejects.toThrow(NotFoundException);
+  });
+
+  it('recusa remover consumo de lote fora de andamento', async () => {
+    tx.productionOrder.findFirst.mockResolvedValue({
+      id: 'order-1',
+      status: ProductionStatus.CLOSED,
+    });
+
+    await expect(
+      service.removeConsumption('order-1', 'cons-1', 'rest-1'),
+    ).rejects.toThrow(ConflictException);
+  });
+
+  it('não encontra consumo para remover', async () => {
+    tx.productionOrder.findFirst.mockResolvedValue({
+      id: 'order-1',
+      status: ProductionStatus.IN_PROGRESS,
+    });
+    tx.productionConsumption.deleteMany.mockResolvedValue({ count: 0 });
+
+    await expect(
+      service.removeConsumption('order-1', 'cons-x', 'rest-1'),
+    ).rejects.toThrow(NotFoundException);
+  });
+});
