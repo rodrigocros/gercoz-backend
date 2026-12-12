@@ -1,0 +1,80 @@
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Param,
+  Post,
+  Query,
+  UseGuards,
+} from '@nestjs/common';
+import { ProductionStatus, UserRole } from '@prisma/client';
+import { CurrentUser } from '../auth/decorators/current-user.decorator';
+import { Roles } from '../auth/decorators/roles.decorator';
+import { RolesGuard } from '../auth/guards/roles.guard';
+import { CreateProductionOrderDto } from './dto/create-production-order.dto';
+import { ProductionService } from './production.service';
+
+@Controller('production/orders')
+@UseGuards(RolesGuard)
+@Roles(UserRole.ADMIN, UserRole.CHEF)
+export class ProductionController {
+  constructor(private readonly productionService: ProductionService) {}
+
+  @Get()
+  @Roles(UserRole.ADMIN, UserRole.CHEF, UserRole.COOK)
+  async findAll(
+    @Query() query: { status?: string; from?: string; to?: string },
+    @CurrentUser() user: { restaurantId: string },
+  ) {
+    return this.productionService.findAll(
+      {
+        status: this.parseStatus(query.status),
+        from: this.parseDate(query.from, 'from'),
+        to: this.parseDate(query.to, 'to'),
+      },
+      user.restaurantId,
+    );
+  }
+
+  @Post()
+  @HttpCode(HttpStatus.CREATED)
+  @Roles(UserRole.ADMIN, UserRole.CHEF)
+  async create(
+    @Body() dto: CreateProductionOrderDto,
+    @CurrentUser() user: { userId: string; restaurantId: string },
+  ) {
+    return this.productionService.create(dto, user.userId, user.restaurantId);
+  }
+
+  @Get(':id')
+  @Roles(UserRole.ADMIN, UserRole.CHEF, UserRole.COOK)
+  async findOne(
+    @Param('id') id: string,
+    @CurrentUser() user: { restaurantId: string },
+  ) {
+    return this.productionService.findOne(id, user.restaurantId);
+  }
+
+  private parseStatus(status?: string): ProductionStatus | undefined {
+    if (status === undefined || status === '') return undefined;
+    if (!Object.values(ProductionStatus).includes(status as ProductionStatus)) {
+      throw new BadRequestException('Status de lote inválido');
+    }
+    return status as ProductionStatus;
+  }
+
+  private parseDate(
+    value: string | undefined,
+    field: string,
+  ): Date | undefined {
+    if (value === undefined || value === '') return undefined;
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) {
+      throw new BadRequestException(`Período inválido (${field})`);
+    }
+    return date;
+  }
+}

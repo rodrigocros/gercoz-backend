@@ -1,0 +1,247 @@
+import { Test } from '@nestjs/testing';
+import { ConflictException, NotFoundException } from '@nestjs/common';
+import {
+  LeftoverPolicy,
+  Prisma,
+  ProductionStatus,
+  RevisionStatus,
+  Unit,
+} from '@prisma/client';
+import { PrismaService } from '../common/prisma.service';
+import { ProductionService } from './production.service';
+
+const revisionFixture = {
+  id: 'rev-1',
+  sheetId: 'sheet-1',
+  revisionNumber: 1,
+  status: RevisionStatus.APPROVED,
+  supersededAt: null,
+  yieldWeight: new Prisma.Decimal('3.6'),
+  yieldUnit: Unit.KG,
+  standardPortion: new Prisma.Decimal('150'),
+  portionUnit: Unit.G,
+  plannedPortions: 24,
+  leftoverPolicy: LeftoverPolicy.ALL_TO_PORTIONS,
+  approvedAt: new Date('2026-12-01T10:00:00Z'),
+  sheet: { id: 'sheet-1', code: 'PROT-001', name: 'Peito de frango' },
+};
+
+const orderFixture = (overrides: Record<string, unknown> = {}) => ({
+  id: 'order-1',
+  restaurantId: 'rest-1',
+  code: 'LOTE-1',
+  status: ProductionStatus.PLANNED,
+  sheetRevisionId: 'rev-1',
+  plannedWeight: new Prisma.Decimal('3.6'),
+  plannedPortions: 24,
+  actualWeight: null,
+  actualPortions: null,
+  rejectedPortions: null,
+  leftoverWeight: null,
+  leftoverDestination: null,
+  packagingCost: null,
+  otherCosts: null,
+  equipment: null,
+  program: null,
+  gn: null,
+  batches: null,
+  shift: null,
+  team: null,
+  startAt: null,
+  endAt: null,
+  notes: null,
+  version: 1,
+  createdBy: 'user-1',
+  closedBy: null,
+  closedAt: null,
+  createdAt: new Date('2026-12-12T10:00:00Z'),
+  updatedAt: new Date('2026-12-12T10:00:00Z'),
+  sheetRevision: revisionFixture,
+  consumptions: [],
+  controls: [],
+  ...overrides,
+});
+
+const mockPrisma = {
+  productionOrder: {
+    findFirst: jest.fn(),
+    findMany: jest.fn(),
+    create: jest.fn(),
+  },
+  technicalSheetRevision: { findFirst: jest.fn() },
+};
+
+describe('ProductionService — criação e leitura', () => {
+  let service: ProductionService;
+
+  beforeEach(async () => {
+    jest.resetAllMocks();
+    const module = await Test.createTestingModule({
+      providers: [
+        ProductionService,
+        { provide: PrismaService, useValue: mockPrisma },
+      ],
+    }).compile();
+    service = module.get(ProductionService);
+  });
+
+  it('cria lote herdando o planejado da revisão', async () => {
+    mockPrisma.productionOrder.findFirst.mockResolvedValue(null);
+    mockPrisma.technicalSheetRevision.findFirst.mockResolvedValue(
+      revisionFixture,
+    );
+    mockPrisma.productionOrder.create.mockResolvedValue(orderFixture());
+
+    const result = await service.create(
+      { code: 'LOTE-1', sheetRevisionId: 'rev-1' },
+      'user-1',
+      'rest-1',
+    );
+
+    expect(mockPrisma.productionOrder.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          restaurantId: 'rest-1',
+          code: 'LOTE-1',
+          sheetRevisionId: 'rev-1',
+          status: ProductionStatus.PLANNED,
+          plannedWeight: new Prisma.Decimal('3.6'),
+          plannedPortions: 24,
+          createdBy: 'user-1',
+        }),
+      }),
+    );
+    expect(result.status).toBe(ProductionStatus.PLANNED);
+    expect(result.plannedWeight).toBe(3.6);
+  });
+
+  it('usa o planejado explícito do DTO quando informado', async () => {
+    mockPrisma.productionOrder.findFirst.mockResolvedValue(null);
+    mockPrisma.technicalSheetRevision.findFirst.mockResolvedValue(
+      revisionFixture,
+    );
+    mockPrisma.productionOrder.create.mockResolvedValue(
+      orderFixture({
+        plannedWeight: new Prisma.Decimal('5'),
+        plannedPortions: 30,
+      }),
+    );
+
+    await service.create(
+      {
+        code: 'LOTE-1',
+        sheetRevisionId: 'rev-1',
+        plannedWeight: 5,
+        plannedPortions: 30,
+      },
+      'user-1',
+      'rest-1',
+    );
+
+    expect(mockPrisma.productionOrder.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ plannedWeight: 5, plannedPortions: 30 }),
+      }),
+    );
+  });
+
+  it('devolve o lote existente sem duplicar o código', async () => {
+    mockPrisma.productionOrder.findFirst.mockResolvedValue(orderFixture());
+
+    const result = await service.create(
+      { code: 'LOTE-1', sheetRevisionId: 'rev-1' },
+      'user-1',
+      'rest-1',
+    );
+
+    expect(mockPrisma.productionOrder.create).not.toHaveBeenCalled();
+    expect(mockPrisma.technicalSheetRevision.findFirst).not.toHaveBeenCalled();
+    expect(result.id).toBe('order-1');
+  });
+
+  it('recusa revisão em rascunho', async () => {
+    mockPrisma.productionOrder.findFirst.mockResolvedValue(null);
+    mockPrisma.technicalSheetRevision.findFirst.mockResolvedValue({
+      ...revisionFixture,
+      status: RevisionStatus.DRAFT,
+    });
+
+    await expect(
+      service.create(
+        { code: 'LOTE-1', sheetRevisionId: 'rev-1' },
+        'user-1',
+        'rest-1',
+      ),
+    ).rejects.toThrow(ConflictException);
+  });
+
+  it('recusa revisão supersedida', async () => {
+    mockPrisma.productionOrder.findFirst.mockResolvedValue(null);
+    mockPrisma.technicalSheetRevision.findFirst.mockResolvedValue({
+      ...revisionFixture,
+      supersededAt: new Date(),
+    });
+
+    await expect(
+      service.create(
+        { code: 'LOTE-1', sheetRevisionId: 'rev-1' },
+        'user-1',
+        'rest-1',
+      ),
+    ).rejects.toThrow(ConflictException);
+  });
+
+  it('não encontra revisão de outro restaurante', async () => {
+    mockPrisma.productionOrder.findFirst.mockResolvedValue(null);
+    mockPrisma.technicalSheetRevision.findFirst.mockResolvedValue(null);
+
+    await expect(
+      service.create(
+        { code: 'LOTE-1', sheetRevisionId: 'rev-x' },
+        'user-1',
+        'rest-1',
+      ),
+    ).rejects.toThrow(NotFoundException);
+  });
+
+  it('lista com filtros e escopo do restaurante', async () => {
+    const from = new Date('2026-12-01T00:00:00Z');
+    const to = new Date('2026-12-31T23:59:59Z');
+    mockPrisma.productionOrder.findMany.mockResolvedValue([orderFixture()]);
+
+    const result = await service.findAll(
+      { status: ProductionStatus.PLANNED, from, to },
+      'rest-1',
+    );
+
+    expect(mockPrisma.productionOrder.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          restaurantId: 'rest-1',
+          status: ProductionStatus.PLANNED,
+          createdAt: { gte: from, lte: to },
+        },
+        orderBy: { createdAt: 'desc' },
+      }),
+    );
+    expect(result[0].summary.adherence).toBeNull();
+  });
+
+  it('detalhe calcula resumo e não vaza lote de outro restaurante', async () => {
+    mockPrisma.productionOrder.findFirst.mockResolvedValue(
+      orderFixture({
+        actualWeight: new Prisma.Decimal('3300'),
+        actualPortions: 22,
+      }),
+    );
+
+    const detail = await service.findOne('order-1', 'rest-1');
+    expect(detail.summary.adherence).toBeCloseTo(22 / 24, 10);
+    expect(detail.summary.deviationPortions).toBe(-2);
+
+    mockPrisma.productionOrder.findFirst.mockResolvedValue(null);
+    await expect(service.findOne('order-1', 'rest-2')).rejects.toThrow(
+      NotFoundException,
+    );
+  });
+});
