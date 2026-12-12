@@ -42,6 +42,9 @@ const itemFixture = {
   unit: Unit.KG,
   fc: null,
   fco: null,
+  factorId: 'factor-fc',
+  fcoFactorId: 'factor-fco',
+  factorSource: 'FACTOR',
   notes: null,
 };
 
@@ -260,6 +263,13 @@ describe('TechnicalSheetsService — revisões', () => {
       ]);
       expect(data.items.create[0]).not.toHaveProperty('id');
       expect(data.items.create[0]).not.toHaveProperty('revisionId');
+      expect(data.items.create[0]).toEqual(
+        expect.objectContaining({
+          factorId: 'factor-fc',
+          fcoFactorId: 'factor-fco',
+          factorSource: 'FACTOR',
+        }),
+      );
       expect(data.steps.create).toEqual([
         expect.objectContaining({ procedure: 'Cozinhar em água fervente' }),
       ]);

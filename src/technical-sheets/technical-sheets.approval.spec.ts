@@ -5,6 +5,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import {
+  FactorStatus,
   LeftoverPolicy,
   MeasurementBase,
   RevisionStatus,
@@ -117,6 +118,7 @@ const mockPrisma = {
     deleteMany: jest.fn(),
     createMany: jest.fn(),
   },
+  yieldFactor: { findMany: jest.fn() },
   auditLog: { create: jest.fn() },
   $queryRaw: jest.fn(),
   $transaction: jest.fn(),
@@ -277,6 +279,8 @@ describe('TechnicalSheetsService — envio e aprovação', () => {
       );
       expect(updateArg.data.approvedAt).toBeInstanceOf(Date);
       expect(updateArg.data.validFrom).toBe(updateArg.data.approvedAt);
+      // Sem fator referenciado nos itens, a checagem de congelamento nem consulta o banco.
+      expect(mockPrisma.yieldFactor.findMany).not.toHaveBeenCalled();
       expect(result).toEqual(approvedRevision);
     });
 
@@ -336,6 +340,84 @@ describe('TechnicalSheetsService — envio e aprovação', () => {
           after: { status: 'APPROVED' },
         },
       });
+    });
+
+    it('recusa aprovar revisão cujo fator foi desativado depois do rascunho', async () => {
+      mockPrisma.technicalSheetRevision.findFirst.mockResolvedValue({
+        ...inReviewRevision,
+        items: [
+          {
+            ...pcItemFixture,
+            factorId: 'factor-fc',
+            fcoFactorId: 'factor-fco',
+            factorSource: 'FACTOR',
+          },
+        ],
+      });
+      mockPrisma.yieldFactor.findMany.mockResolvedValue([
+        {
+          id: 'factor-fc',
+          restaurantId: 'rest-1',
+          status: FactorStatus.INACTIVE,
+          validFrom: null,
+          validTo: null,
+        },
+      ]);
+
+      await expect(
+        service.approveRevision('sheet-1', 'rev-2', 'user-1', 'rest-1'),
+      ).rejects.toThrow(BadRequestException);
+
+      expect(mockPrisma.technicalSheetRevision.update).not.toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ status: RevisionStatus.APPROVED }),
+        }),
+      );
+    });
+
+    it('aprova revisão com fatores aprovados e vigentes', async () => {
+      mockPrisma.technicalSheetRevision.findFirst.mockResolvedValue({
+        ...inReviewRevision,
+        items: [
+          {
+            ...pcItemFixture,
+            factorId: 'factor-fc',
+            fcoFactorId: 'factor-fco',
+            factorSource: 'FACTOR',
+          },
+        ],
+      });
+      mockPrisma.yieldFactor.findMany.mockResolvedValue([
+        {
+          id: 'factor-fc',
+          restaurantId: 'rest-1',
+          status: FactorStatus.APPROVED,
+          validFrom: null,
+          validTo: null,
+        },
+        {
+          id: 'factor-fco',
+          restaurantId: 'rest-1',
+          status: FactorStatus.APPROVED,
+          validFrom: null,
+          validTo: null,
+        },
+      ]);
+
+      await service.approveRevision('sheet-1', 'rev-2', 'user-1', 'rest-1');
+
+      expect(mockPrisma.yieldFactor.findMany).toHaveBeenCalledWith({
+        where: {
+          id: { in: ['factor-fc', 'factor-fco'] },
+          restaurantId: 'rest-1',
+        },
+      });
+      expect(mockPrisma.technicalSheetRevision.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: 'rev-2' },
+          data: expect.objectContaining({ status: RevisionStatus.APPROVED }),
+        }),
+      );
     });
 
     it('lança ConflictException para revisão em DRAFT sem escrever nada', async () => {

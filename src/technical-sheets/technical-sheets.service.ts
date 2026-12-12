@@ -330,6 +330,9 @@ export class TechnicalSheetsService {
               unit: item.unit,
               fc: item.fc,
               fco: item.fco,
+              factorId: item.factorId,
+              fcoFactorId: item.fcoFactorId,
+              factorSource: item.factorSource,
               notes: item.notes,
             })),
           },
@@ -514,6 +517,9 @@ export class TechnicalSheetsService {
 
       this.assertApprovable(revision);
       await this.assertNoCycles(revisionId, tx);
+      // O fc/fco gravado no rascunho é o snapshot que congela: não recalculamos
+      // nada aqui, apenas provamos que o fator ainda era homologado e vigente.
+      await this.assertFactorsFrozen(revision.items, restaurantId, tx);
 
       const now = new Date();
       let plannedPortions = revision.plannedPortions;
@@ -808,6 +814,42 @@ export class TechnicalSheetsService {
       )
         throw new BadRequestException(
           'Item PC exige fc e fco para ser aprovado',
+        );
+    }
+  }
+
+  private async assertFactorsFrozen(
+    items: Array<{ factorId: string | null; fcoFactorId: string | null }>,
+    restaurantId: string,
+    tx: Pick<Prisma.TransactionClient, 'yieldFactor'>,
+  ): Promise<void> {
+    const ids = [
+      ...new Set(
+        items.flatMap((item) =>
+          [item.factorId, item.fcoFactorId].filter((id): id is string =>
+            Boolean(id),
+          ),
+        ),
+      ),
+    ];
+    // Item manual (ou sem fator) não referência nada a congelar: nada a consultar.
+    if (ids.length === 0) return;
+
+    const factors = await tx.yieldFactor.findMany({
+      where: { id: { in: ids }, restaurantId },
+    });
+    const byId = new Map(factors.map((factor) => [factor.id, factor]));
+    const now = new Date();
+
+    for (const id of ids) {
+      const factor = byId.get(id);
+      const outOfWindow =
+        factor &&
+        ((factor.validFrom !== null && factor.validFrom > now) ||
+          (factor.validTo !== null && factor.validTo < now));
+      if (!factor || factor.status !== FactorStatus.APPROVED || outOfWindow)
+        throw new BadRequestException(
+          'Fator do item não está aprovado ou vigente',
         );
     }
   }
