@@ -389,12 +389,19 @@ export class TechnicalSheetsService {
       );
     }
 
+    if (dto.plannedPortions !== undefined && dto.plannedWeight !== undefined) {
+      throw new BadRequestException('Informe porções ou peso, mas não ambos');
+    }
+
     try {
       const totalsRevision = dto.revisionId
         ? await this.loadTotalsRevision(dto.revisionId, restaurantId)
         : await this.totalsFromContent(dto.revision!, restaurantId);
 
-      return computeTotals(totalsRevision);
+      return computeTotals(totalsRevision, {
+        plannedPortions: dto.plannedPortions,
+        plannedWeight: dto.plannedWeight,
+      });
     } catch (error) {
       if (error instanceof CalculationError) {
         throw new BadRequestException(error.message);

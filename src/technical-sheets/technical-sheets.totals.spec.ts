@@ -384,6 +384,67 @@ describe('computeTotals', () => {
       expect(totals.costTotal).toBeCloseTo(72);
     });
   });
+
+  describe('meta de cálculo', () => {
+    const revision = baseRevision({
+      yieldWeight: 3.6,
+      yieldUnit: Unit.KG,
+      standardPortion: 150,
+      portionUnit: Unit.G,
+      plannedPortions: 24,
+      leftoverPolicy: LeftoverPolicy.ALL_TO_PORTIONS,
+      items: [
+        ingredientItem({
+          base: MeasurementBase.PB,
+          quantity: 3.6,
+          unit: Unit.KG,
+          ingredient: chicken,
+        }),
+      ],
+    });
+
+    it('usa a meta em porções no lugar do planejado da revisão', () => {
+      const totals = computeTotals(revision, { plannedPortions: 12 });
+
+      expect(totals.targetUseful).toBeCloseTo(1.8, 10);
+      expect(totals.scale).toBeCloseTo(0.5, 10);
+      expect(totals.plannedPortions).toBe(12);
+      expect(totals.costTotal).toBeCloseTo(36, 10);
+      expect(totals.costPerPortion).toBeCloseTo(3, 10);
+      expect(totals.purchaseNeeds[0].quantity).toBeCloseTo(1.8, 10);
+    });
+
+    it('usa a meta em peso mesmo quando a revisão tem porções planejadas', () => {
+      const totals = computeTotals(revision, { plannedWeight: 1.8 });
+
+      expect(totals.targetUseful).toBeCloseTo(1.8, 10);
+      expect(totals.scale).toBeCloseTo(0.5, 10);
+      expect(totals.yieldWeight).toBe(3.6);
+      expect(totals.costTotal).toBeCloseTo(36, 10);
+      expect(totals.costPerPortion).toBeNull();
+      expect(totals.purchaseNeeds[0].quantity).toBeCloseTo(1.8, 10);
+    });
+
+    it('recusa meta em porções quando a revisão não tem porção padrão', () => {
+      const semPorcao = baseRevision({
+        yieldWeight: 3.6,
+        standardPortion: null,
+        plannedPortions: 24,
+        items: [
+          ingredientItem({
+            base: MeasurementBase.PB,
+            quantity: 3.6,
+            unit: Unit.KG,
+            ingredient: chicken,
+          }),
+        ],
+      });
+
+      expect(() => computeTotals(semPorcao, { plannedPortions: 12 })).toThrow(
+        new CalculationError('Porção padrão é obrigatória para meta em porções'),
+      );
+    });
+  });
 });
 
 describe('TechnicalSheetsService — prévia de cálculo', () => {
@@ -518,6 +579,36 @@ describe('TechnicalSheetsService — prévia de cálculo', () => {
       ),
     ).rejects.toThrow(
       new BadRequestException('Item de subreceita não aceita fator'),
+    );
+  });
+
+  it('recusa porções e peso juntos na prévia do serviço', async () => {
+    await expect(
+      service.calculate(
+        {
+          revision: {
+            yieldWeight: 3.6,
+            yieldUnit: Unit.KG,
+            standardPortion: 150,
+            portionUnit: Unit.G,
+            plannedPortions: 24,
+            items: [
+              {
+                kind: SheetItemKind.INGREDIENT,
+                ingredientId: 'ing-1',
+                base: MeasurementBase.PB,
+                quantity: 3.6,
+                unit: Unit.KG,
+              },
+            ],
+          },
+          plannedPortions: 12,
+          plannedWeight: 1.8,
+        },
+        'rest-1',
+      ),
+    ).rejects.toThrow(
+      new BadRequestException('Informe porções ou peso, mas não ambos'),
     );
   });
 });

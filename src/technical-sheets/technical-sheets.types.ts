@@ -23,6 +23,11 @@ export interface TotalsItem {
   subrecipe?: TotalsRevision;
 }
 
+export interface TargetOverride {
+  plannedPortions?: number;
+  plannedWeight?: number;
+}
+
 export interface TotalsRevision {
   yieldWeight: number | null;
   yieldUnit: Unit;

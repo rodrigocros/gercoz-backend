@@ -10,6 +10,7 @@ import { CalculationError, convertQuantity } from './calculation/units';
 import {
   PurchaseNeed,
   SheetTotals,
+  TargetOverride,
   TotalsItem,
   TotalsRevision,
 } from './technical-sheets.types';
@@ -21,7 +22,27 @@ interface TotalsAccumulator {
   purchaseNeeds: Map<string, PurchaseNeed>;
 }
 
-function resolveTargetUseful(revision: TotalsRevision): number {
+function resolveTargetUseful(
+  revision: TotalsRevision,
+  target?: TargetOverride,
+): number {
+  if (target?.plannedPortions !== undefined) {
+    if (revision.standardPortion === null) {
+      throw new CalculationError(
+        'Porção padrão é obrigatória para meta em porções',
+      );
+    }
+    return convertQuantity(
+      target.plannedPortions * revision.standardPortion,
+      revision.portionUnit,
+      revision.yieldUnit,
+    );
+  }
+
+  if (target?.plannedWeight !== undefined) {
+    return target.plannedWeight;
+  }
+
   if (revision.plannedPortions !== null && revision.standardPortion !== null) {
     return convertQuantity(
       revision.plannedPortions * revision.standardPortion,
@@ -155,8 +176,11 @@ function expandItem(
  * Monta a prévia de cálculo a partir de uma revisão já resolvida (insumos e
  * subreceitas carregados). Função pura: nenhum acesso a banco ou arredondamento.
  */
-export function computeTotals(revision: TotalsRevision): SheetTotals {
-  const targetUseful = resolveTargetUseful(revision);
+export function computeTotals(
+  revision: TotalsRevision,
+  target?: TargetOverride,
+): SheetTotals {
+  const targetUseful = resolveTargetUseful(revision, target);
   if (revision.yieldWeight === null) {
     throw new CalculationError(
       'Rendimento é obrigatório para calcular a prévia',
@@ -183,10 +207,13 @@ export function computeTotals(revision: TotalsRevision): SheetTotals {
     leftover !== null && leftover > 0
       ? leftover * (costTotal / revision.yieldWeight)
       : 0;
-  const perPortion = revision.plannedPortions
+  const effectivePortions =
+    target?.plannedPortions ??
+    (target?.plannedWeight !== undefined ? null : revision.plannedPortions);
+  const perPortion = effectivePortions
     ? costPerPortion(
         costTotal,
-        revision.plannedPortions,
+        effectivePortions,
         revision.leftoverPolicy,
         leftoverValue,
       )
@@ -199,7 +226,7 @@ export function computeTotals(revision: TotalsRevision): SheetTotals {
     yieldUnit: revision.yieldUnit,
     standardPortion: revision.standardPortion,
     portionUnit: revision.portionUnit,
-    plannedPortions: revision.plannedPortions,
+    plannedPortions: effectivePortions,
     leftover,
     costTotal,
     costComplete: accumulator.costComplete,
