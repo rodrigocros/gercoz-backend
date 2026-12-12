@@ -1,5 +1,9 @@
 import { Test } from '@nestjs/testing';
-import { ConflictException, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  NotFoundException,
+} from '@nestjs/common';
 import {
   LeftoverPolicy,
   Prisma,
@@ -384,5 +388,233 @@ describe('ProductionService — ciclo', () => {
     await expect(service.cancel('order-1', 'rest-1')).rejects.toThrow(
       ConflictException,
     );
+  });
+});
+
+const ingredientFixture = (overrides: Record<string, unknown> = {}) => ({
+  id: 'ing-1',
+  restaurantId: 'rest-1',
+  name: 'Farinha',
+  unit: Unit.KG,
+  costPrice: new Prisma.Decimal('2.5'),
+  createdAt: new Date('2026-01-01T00:00:00Z'),
+  priceHistory: [{ changedAt: new Date('2026-11-01T00:00:00Z') }],
+  ...overrides,
+});
+
+describe('ProductionService — consumos', () => {
+  let service: ProductionService;
+  const tx = {
+    productionOrder: { findFirst: jest.fn() },
+    ingredient: { findFirst: jest.fn() },
+    productionConsumption: {
+      create: jest.fn(),
+      findFirst: jest.fn(),
+      update: jest.fn(),
+      deleteMany: jest.fn(),
+    },
+  };
+
+  beforeEach(async () => {
+    jest.resetAllMocks();
+    const module = await Test.createTestingModule({
+      providers: [
+        ProductionService,
+        {
+          provide: PrismaService,
+          useValue: {
+            ...mockPrisma,
+            $transaction: jest.fn((callback) => callback(tx)),
+          },
+        },
+      ],
+    }).compile();
+    service = module.get(ProductionService);
+  });
+
+  it('grava preço snapshot e converte a quantidade', async () => {
+    tx.productionOrder.findFirst.mockResolvedValue({
+      id: 'order-1',
+      status: ProductionStatus.IN_PROGRESS,
+    });
+    tx.ingredient.findFirst.mockResolvedValue(ingredientFixture());
+    tx.productionConsumption.create.mockResolvedValue({
+      id: 'cons-1',
+      ingredientId: 'ing-1',
+      quantity: new Prisma.Decimal('500'),
+      unit: Unit.G,
+      sourceLot: null,
+      unitPrice: new Prisma.Decimal('2.5'),
+      priceValidFrom: new Date('2026-11-01T00:00:00Z'),
+      priceMissing: false,
+      notes: null,
+      ingredient: { id: 'ing-1', name: 'Farinha', unit: Unit.KG },
+    });
+
+    const result = await service.addConsumption(
+      'order-1',
+      { ingredientId: 'ing-1', quantity: 500, unit: Unit.G },
+      'rest-1',
+    );
+
+    expect(tx.productionConsumption.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: {
+          orderId: 'order-1',
+          ingredientId: 'ing-1',
+          quantity: 500,
+          unit: Unit.G,
+          sourceLot: null,
+          notes: null,
+          unitPrice: 2.5,
+          priceValidFrom: new Date('2026-11-01T00:00:00Z'),
+          priceMissing: false,
+        },
+      }),
+    );
+    expect(result.quantityInIngredientUnit).toBe(0.5);
+    expect(result.lineCost).toBe(1.25);
+  });
+
+  it('marca preço ausente como incompleto, sem virar zero', async () => {
+    tx.productionOrder.findFirst.mockResolvedValue({
+      id: 'order-1',
+      status: ProductionStatus.IN_PROGRESS,
+    });
+    tx.ingredient.findFirst.mockResolvedValue(
+      ingredientFixture({ costPrice: null, priceHistory: [] }),
+    );
+    tx.productionConsumption.create.mockResolvedValue({
+      id: 'cons-1',
+      ingredientId: 'ing-1',
+      quantity: new Prisma.Decimal('1'),
+      unit: Unit.KG,
+      sourceLot: null,
+      unitPrice: null,
+      priceValidFrom: new Date('2026-01-01T00:00:00Z'),
+      priceMissing: true,
+      notes: null,
+      ingredient: { id: 'ing-1', name: 'Farinha', unit: Unit.KG },
+    });
+
+    const result = await service.addConsumption(
+      'order-1',
+      { ingredientId: 'ing-1', quantity: 1, unit: Unit.KG },
+      'rest-1',
+    );
+
+    expect(tx.productionConsumption.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          unitPrice: null,
+          priceMissing: true,
+          priceValidFrom: new Date('2026-01-01T00:00:00Z'),
+        }),
+      }),
+    );
+    expect(result.lineCost).toBeNull();
+  });
+
+  it('recusa unidade incompatível com 400', async () => {
+    tx.productionOrder.findFirst.mockResolvedValue({
+      id: 'order-1',
+      status: ProductionStatus.IN_PROGRESS,
+    });
+    tx.ingredient.findFirst.mockResolvedValue(ingredientFixture());
+
+    await expect(
+      service.addConsumption(
+        'order-1',
+        { ingredientId: 'ing-1', quantity: 1, unit: Unit.L },
+        'rest-1',
+      ),
+    ).rejects.toThrow(BadRequestException);
+  });
+
+  it('recusa consumo em lote que não está em andamento', async () => {
+    tx.productionOrder.findFirst.mockResolvedValue({
+      id: 'order-1',
+      status: ProductionStatus.CLOSED,
+    });
+
+    await expect(
+      service.addConsumption(
+        'order-1',
+        { ingredientId: 'ing-1', quantity: 1, unit: Unit.KG },
+        'rest-1',
+      ),
+    ).rejects.toThrow(ConflictException);
+  });
+
+  it('não encontra insumo de outro restaurante', async () => {
+    tx.productionOrder.findFirst.mockResolvedValue({
+      id: 'order-1',
+      status: ProductionStatus.IN_PROGRESS,
+    });
+    tx.ingredient.findFirst.mockResolvedValue(null);
+
+    await expect(
+      service.addConsumption(
+        'order-1',
+        { ingredientId: 'ing-x', quantity: 1, unit: Unit.KG },
+        'rest-2',
+      ),
+    ).rejects.toThrow(NotFoundException);
+  });
+
+  it('edita quantidade sem reprecificar o consumo', async () => {
+    tx.productionOrder.findFirst.mockResolvedValue({
+      id: 'order-1',
+      status: ProductionStatus.IN_PROGRESS,
+    });
+    tx.productionConsumption.findFirst.mockResolvedValue({
+      id: 'cons-1',
+      orderId: 'order-1',
+      ingredientId: 'ing-1',
+      quantity: new Prisma.Decimal('500'),
+      unit: Unit.G,
+      unitPrice: new Prisma.Decimal('2.5'),
+      sourceLot: null,
+      notes: null,
+      ingredient: { id: 'ing-1', name: 'Farinha', unit: Unit.KG },
+    });
+    tx.productionConsumption.update.mockResolvedValue({
+      id: 'cons-1',
+      ingredientId: 'ing-1',
+      quantity: new Prisma.Decimal('750'),
+      unit: Unit.G,
+      sourceLot: null,
+      unitPrice: new Prisma.Decimal('2.5'),
+      priceValidFrom: new Date('2026-11-01T00:00:00Z'),
+      priceMissing: false,
+      notes: null,
+      ingredient: { id: 'ing-1', name: 'Farinha', unit: Unit.KG },
+    });
+
+    const result = await service.updateConsumption(
+      'order-1',
+      'cons-1',
+      { quantity: 750 },
+      'rest-1',
+    );
+
+    expect(tx.productionConsumption.update).toHaveBeenCalledWith({
+      where: { id: 'cons-1' },
+      data: { quantity: 750 },
+      include: { ingredient: { select: { id: true, name: true, unit: true } } },
+    });
+    expect(result.unitPrice).toBe(2.5);
+    expect(result.lineCost).toBe(1.875);
+  });
+
+  it('recusa editar consumo de lote fechado', async () => {
+    tx.productionOrder.findFirst.mockResolvedValue({
+      id: 'order-1',
+      status: ProductionStatus.CLOSED,
+    });
+
+    await expect(
+      service.updateConsumption('order-1', 'cons-1', { quantity: 750 }, 'rest-1'),
+    ).rejects.toThrow(ConflictException);
   });
 });

@@ -1,11 +1,15 @@
 import {
+  BadRequestException,
   ConflictException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
 import { Prisma, ProductionStatus, RevisionStatus } from '@prisma/client';
 import { PrismaService } from '../common/prisma.service';
+import { convertQuantity, CalculationError } from '../technical-sheets/calculation/units';
+import { CreateConsumptionDto } from './dto/create-consumption.dto';
 import { CreateProductionOrderDto } from './dto/create-production-order.dto';
+import { UpdateConsumptionDto } from './dto/update-consumption.dto';
 import { UpdateProductionOrderDto } from './dto/update-production-order.dto';
 import { consumptionCost, summarizeLot } from './production.calculation';
 import {
@@ -213,6 +217,137 @@ export class ProductionService {
       }
 
       return this.reloadDetail(tx, id, restaurantId);
+    });
+  }
+
+  async addConsumption(
+    id: string,
+    dto: CreateConsumptionDto,
+    restaurantId: string,
+  ): Promise<ProductionConsumptionDetail> {
+    return this.prisma.$transaction(async (tx) => {
+      const order = await tx.productionOrder.findFirst({
+        where: { id, restaurantId },
+        select: { id: true, status: true },
+      });
+      if (!order) throw new NotFoundException('Lote não encontrado');
+      if (order.status !== ProductionStatus.IN_PROGRESS) {
+        throw new ConflictException(
+          'Consumo só pode ser registrado em lote em andamento',
+        );
+      }
+
+      const ingredient = await tx.ingredient.findFirst({
+        where: { id: dto.ingredientId, restaurantId },
+        include: {
+          priceHistory: { orderBy: { changedAt: 'desc' as const }, take: 1 },
+        },
+      });
+      if (!ingredient) throw new NotFoundException('Insumo não encontrado');
+
+      try {
+        convertQuantity(dto.quantity, dto.unit, ingredient.unit);
+      } catch (error) {
+        if (error instanceof CalculationError) {
+          throw new BadRequestException(error.message);
+        }
+        throw error;
+      }
+
+      const unitPrice =
+        ingredient.costPrice === null ? null : Number(ingredient.costPrice);
+
+      const created = await tx.productionConsumption.create({
+        data: {
+          orderId: id,
+          ingredientId: ingredient.id,
+          quantity: dto.quantity,
+          unit: dto.unit,
+          sourceLot: dto.sourceLot ?? null,
+          notes: dto.notes ?? null,
+          unitPrice,
+          priceValidFrom:
+            ingredient.priceHistory[0]?.changedAt ?? ingredient.createdAt,
+          priceMissing: unitPrice === null,
+        },
+        include: { ingredient: { select: { id: true, name: true, unit: true } } },
+      });
+
+      return this.toConsumption(created);
+    });
+  }
+
+  async updateConsumption(
+    id: string,
+    consumptionId: string,
+    dto: UpdateConsumptionDto,
+    restaurantId: string,
+  ): Promise<ProductionConsumptionDetail> {
+    return this.prisma.$transaction(async (tx) => {
+      const order = await tx.productionOrder.findFirst({
+        where: { id, restaurantId },
+        select: { id: true, status: true },
+      });
+      if (!order) throw new NotFoundException('Lote não encontrado');
+      if (order.status !== ProductionStatus.IN_PROGRESS) {
+        throw new ConflictException(
+          'Consumo só pode ser alterado em lote em andamento',
+        );
+      }
+
+      const consumption = await tx.productionConsumption.findFirst({
+        where: { id: consumptionId, orderId: id },
+        include: { ingredient: { select: { id: true, name: true, unit: true } } },
+      });
+      if (!consumption) throw new NotFoundException('Consumo não encontrado');
+
+      const quantity = dto.quantity ?? Number(consumption.quantity);
+      const unit = dto.unit ?? consumption.unit;
+      try {
+        convertQuantity(quantity, unit, consumption.ingredient.unit);
+      } catch (error) {
+        if (error instanceof CalculationError) {
+          throw new BadRequestException(error.message);
+        }
+        throw error;
+      }
+
+      const updated = await tx.productionConsumption.update({
+        where: { id: consumptionId },
+        data: {
+          ...(dto.quantity !== undefined ? { quantity: dto.quantity } : {}),
+          ...(dto.unit !== undefined ? { unit: dto.unit } : {}),
+          ...(dto.sourceLot !== undefined ? { sourceLot: dto.sourceLot } : {}),
+          ...(dto.notes !== undefined ? { notes: dto.notes } : {}),
+        },
+        include: { ingredient: { select: { id: true, name: true, unit: true } } },
+      });
+
+      return this.toConsumption(updated);
+    });
+  }
+
+  async removeConsumption(
+    id: string,
+    consumptionId: string,
+    restaurantId: string,
+  ): Promise<void> {
+    return this.prisma.$transaction(async (tx) => {
+      const order = await tx.productionOrder.findFirst({
+        where: { id, restaurantId },
+        select: { id: true, status: true },
+      });
+      if (!order) throw new NotFoundException('Lote não encontrado');
+      if (order.status !== ProductionStatus.IN_PROGRESS) {
+        throw new ConflictException(
+          'Consumo só pode ser removido em lote em andamento',
+        );
+      }
+
+      const result = await tx.productionConsumption.deleteMany({
+        where: { id: consumptionId, orderId: id },
+      });
+      if (result.count === 0) throw new NotFoundException('Consumo não encontrado');
     });
   }
 

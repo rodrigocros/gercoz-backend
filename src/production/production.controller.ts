@@ -2,6 +2,7 @@ import {
   BadRequestException,
   Body,
   Controller,
+  Delete,
   Get,
   HttpCode,
   HttpStatus,
@@ -15,7 +16,9 @@ import { ProductionStatus, UserRole } from '@prisma/client';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { RolesGuard } from '../auth/guards/roles.guard';
+import { CreateConsumptionDto } from './dto/create-consumption.dto';
 import { CreateProductionOrderDto } from './dto/create-production-order.dto';
+import { UpdateConsumptionDto } from './dto/update-consumption.dto';
 import { UpdateProductionOrderDto } from './dto/update-production-order.dto';
 import { ProductionService } from './production.service';
 
@@ -88,6 +91,48 @@ export class ProductionController {
     @CurrentUser() user: { restaurantId: string },
   ) {
     return this.productionService.cancel(id, user.restaurantId);
+  }
+
+  @Post(':id/consumptions')
+  @HttpCode(HttpStatus.CREATED)
+  @Roles(UserRole.ADMIN, UserRole.CHEF)
+  async addConsumption(
+    @Param('id') id: string,
+    @Body() dto: CreateConsumptionDto,
+    @CurrentUser() user: { restaurantId: string },
+  ) {
+    return this.productionService.addConsumption(id, dto, user.restaurantId);
+  }
+
+  @Patch(':id/consumptions/:consumptionId')
+  @Roles(UserRole.ADMIN, UserRole.CHEF)
+  async updateConsumption(
+    @Param('id') id: string,
+    @Param('consumptionId') consumptionId: string,
+    @Body() dto: UpdateConsumptionDto,
+    @CurrentUser() user: { restaurantId: string },
+  ) {
+    return this.productionService.updateConsumption(
+      id,
+      consumptionId,
+      dto,
+      user.restaurantId,
+    );
+  }
+
+  @Delete(':id/consumptions/:consumptionId')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @Roles(UserRole.ADMIN, UserRole.CHEF)
+  async removeConsumption(
+    @Param('id') id: string,
+    @Param('consumptionId') consumptionId: string,
+    @CurrentUser() user: { restaurantId: string },
+  ) {
+    return this.productionService.removeConsumption(
+      id,
+      consumptionId,
+      user.restaurantId,
+    );
   }
 
   private parseStatus(status?: string): ProductionStatus | undefined {
