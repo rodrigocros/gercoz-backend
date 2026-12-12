@@ -7,6 +7,8 @@ import {
 import { Prisma, ProductionStatus, RevisionStatus } from '@prisma/client';
 import { PrismaService } from '../common/prisma.service';
 import { convertQuantity, CalculationError } from '../technical-sheets/calculation/units';
+import { CloseProductionOrderDto } from './dto/close-production-order.dto';
+import { CorrectProductionOrderDto } from './dto/correct-production-order.dto';
 import { CreateConsumptionDto } from './dto/create-consumption.dto';
 import { CreateControlDto } from './dto/create-control.dto';
 import { CreateProductionOrderDto } from './dto/create-production-order.dto';
@@ -394,6 +396,154 @@ export class ProductionService {
       });
 
       return this.toControl(control);
+    });
+  }
+
+  private closeData(
+    dto: CloseProductionOrderDto,
+  ): Prisma.ProductionOrderUpdateInput {
+    return {
+      ...(dto.actualWeight !== undefined ? { actualWeight: dto.actualWeight } : {}),
+      ...(dto.actualPortions !== undefined
+        ? { actualPortions: dto.actualPortions }
+        : {}),
+      ...(dto.rejectedPortions !== undefined
+        ? { rejectedPortions: dto.rejectedPortions }
+        : {}),
+      ...(dto.leftoverWeight !== undefined
+        ? { leftoverWeight: dto.leftoverWeight }
+        : {}),
+      ...(dto.leftoverDestination !== undefined
+        ? { leftoverDestination: dto.leftoverDestination }
+        : {}),
+      ...(dto.packagingCost !== undefined
+        ? { packagingCost: dto.packagingCost }
+        : {}),
+      ...(dto.otherCosts !== undefined ? { otherCosts: dto.otherCosts } : {}),
+      ...(dto.notes !== undefined ? { notes: dto.notes } : {}),
+    };
+  }
+
+  private auditSnapshot(order: OrderWithRelations) {
+    return {
+      code: order.code,
+      status: order.status,
+      sheetRevisionId: order.sheetRevisionId,
+      plannedWeight: this.numberOrNull(order.plannedWeight),
+      plannedPortions: order.plannedPortions,
+      actualWeight: this.numberOrNull(order.actualWeight),
+      actualPortions: order.actualPortions,
+      rejectedPortions: order.rejectedPortions,
+      leftoverWeight: this.numberOrNull(order.leftoverWeight),
+      leftoverDestination: order.leftoverDestination,
+      packagingCost: this.numberOrNull(order.packagingCost),
+      otherCosts: this.numberOrNull(order.otherCosts),
+      equipment: order.equipment,
+      program: order.program,
+      gn: order.gn,
+      batches: order.batches,
+      shift: order.shift,
+      team: order.team,
+      notes: order.notes,
+      version: order.version,
+    };
+  }
+
+  async close(
+    id: string,
+    dto: CloseProductionOrderDto,
+    userId: string,
+    restaurantId: string,
+  ): Promise<ProductionOrderDetail> {
+    return this.prisma.$transaction(async (tx) => {
+      const order = await tx.productionOrder.findFirst({
+        where: { id, restaurantId },
+        select: { id: true, status: true, endAt: true },
+      });
+      if (!order) throw new NotFoundException('Lote não encontrado');
+      if (order.status !== ProductionStatus.IN_PROGRESS) {
+        throw new ConflictException('Só é possível fechar um lote em andamento');
+      }
+      if (dto.actualWeight === undefined && dto.actualPortions === undefined) {
+        throw new BadRequestException('Informe peso ou porções realizadas');
+      }
+      if (
+        dto.actualPortions !== undefined &&
+        dto.rejectedPortions !== undefined &&
+        dto.rejectedPortions > dto.actualPortions
+      ) {
+        throw new BadRequestException(
+          'Porções rejeitadas não podem exceder as realizadas',
+        );
+      }
+
+      const now = new Date();
+      const updated = await tx.productionOrder.update({
+        where: { id },
+        data: {
+          ...this.closeData(dto),
+          status: ProductionStatus.CLOSED,
+          closedBy: userId,
+          closedAt: now,
+          endAt: order.endAt ?? now,
+          version: { increment: 1 },
+        },
+        include: ORDER_INCLUDE,
+      });
+
+      return this.toDetail(updated);
+    });
+  }
+
+  async correct(
+    id: string,
+    dto: CorrectProductionOrderDto,
+    userId: string,
+    restaurantId: string,
+  ): Promise<ProductionOrderDetail> {
+    return this.prisma.$transaction(async (tx) => {
+      const order = await tx.productionOrder.findFirst({
+        where: { id, restaurantId },
+        include: ORDER_INCLUDE,
+      });
+      if (!order) throw new NotFoundException('Lote não encontrado');
+      if (order.status !== ProductionStatus.CLOSED) {
+        throw new ConflictException('Só é possível corrigir lote fechado');
+      }
+      if (order.version !== dto.version) {
+        throw new ConflictException('Lote alterado por outro usuário');
+      }
+
+      const before = this.auditSnapshot(order);
+      const updated = await tx.productionOrder.update({
+        where: { id },
+        data: {
+          ...this.closeData(dto),
+          ...(dto.equipment !== undefined ? { equipment: dto.equipment } : {}),
+          ...(dto.program !== undefined ? { program: dto.program } : {}),
+          ...(dto.gn !== undefined ? { gn: dto.gn } : {}),
+          ...(dto.batches !== undefined ? { batches: dto.batches } : {}),
+          ...(dto.shift !== undefined ? { shift: dto.shift } : {}),
+          ...(dto.team !== undefined ? { team: dto.team } : {}),
+          version: { increment: 1 },
+        },
+        include: ORDER_INCLUDE,
+      });
+      const after = this.auditSnapshot(updated);
+
+      await tx.auditLog.create({
+        data: {
+          restaurantId,
+          userId,
+          entity: 'ProductionOrder',
+          entityId: id,
+          action: 'CORRECT',
+          before,
+          after,
+        },
+      });
+
+      return this.toDetail(updated);
     });
   }
 

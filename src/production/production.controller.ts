@@ -16,6 +16,8 @@ import { ProductionStatus, UserRole } from '@prisma/client';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { RolesGuard } from '../auth/guards/roles.guard';
+import { CloseProductionOrderDto } from './dto/close-production-order.dto';
+import { CorrectProductionOrderDto } from './dto/correct-production-order.dto';
 import { CreateConsumptionDto } from './dto/create-consumption.dto';
 import { CreateControlDto } from './dto/create-control.dto';
 import { CreateProductionOrderDto } from './dto/create-production-order.dto';
@@ -145,6 +147,38 @@ export class ProductionController {
     @CurrentUser() user: { restaurantId: string },
   ) {
     return this.productionService.addControl(id, dto, user.restaurantId);
+  }
+
+  @Post(':id/close')
+  @HttpCode(HttpStatus.OK)
+  @Roles(UserRole.ADMIN, UserRole.CHEF)
+  async close(
+    @Param('id') id: string,
+    @Body() dto: CloseProductionOrderDto,
+    @CurrentUser() user: { userId: string; restaurantId: string },
+  ) {
+    return this.productionService.close(
+      id,
+      dto,
+      user.userId,
+      user.restaurantId,
+    );
+  }
+
+  @Post(':id/correct')
+  @Roles(UserRole.ADMIN)
+  @HttpCode(HttpStatus.OK)
+  async correct(
+    @Param('id') id: string,
+    @Body() dto: CorrectProductionOrderDto,
+    @CurrentUser() user: { userId: string; restaurantId: string },
+  ) {
+    return this.productionService.correct(
+      id,
+      dto,
+      user.userId,
+      user.restaurantId,
+    );
   }
 
   private parseStatus(status?: string): ProductionStatus | undefined {
