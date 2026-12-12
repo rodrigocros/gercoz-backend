@@ -3,9 +3,11 @@ import {
   FactorStatus,
   LeftoverPolicy,
   MeasurementBase,
+  RevisionStatus,
   SheetItemKind,
   Unit,
 } from '@prisma/client';
+import { BadRequestException } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 import { CalculationError, UnitConversionError } from './calculation/units';
 import { TechnicalSheetsService } from './technical-sheets.service';
@@ -457,5 +459,65 @@ describe('TechnicalSheetsService — prévia de cálculo', () => {
 
     expect(result.costTotal).toBeCloseTo(19.8, 6);
     expect(result.purchaseNeeds[0].quantity).toBeCloseTo(5.5, 6);
+  });
+
+  it('rejeita fator explícito em item de subreceita na prévia', async () => {
+    mockPrisma.technicalSheetRevision.findFirst.mockResolvedValue({
+      id: 'rev-sub',
+      status: RevisionStatus.APPROVED,
+      yieldWeight: 4,
+      yieldUnit: Unit.KG,
+      standardPortion: null,
+      portionUnit: Unit.G,
+      plannedPortions: null,
+      leftoverPolicy: LeftoverPolicy.ALL_TO_PORTIONS,
+      packagingCost: null,
+      otherCosts: null,
+      items: [
+        {
+          kind: SheetItemKind.INGREDIENT,
+          ingredientId: 'ing-rice',
+          subrecipeRevisionId: null,
+          base: MeasurementBase.PB,
+          quantity: 4,
+          unit: Unit.KG,
+          fc: null,
+          fco: null,
+          ingredient: {
+            id: 'ing-rice',
+            name: 'Arroz',
+            unit: Unit.KG,
+            costPrice: 10,
+          },
+        },
+      ],
+    });
+
+    await expect(
+      service.calculate(
+        {
+          revision: {
+            yieldWeight: 4,
+            yieldUnit: Unit.KG,
+            standardPortion: 200,
+            portionUnit: Unit.G,
+            plannedPortions: 20,
+            items: [
+              {
+                kind: SheetItemKind.SUBRECIPE,
+                subrecipeRevisionId: 'rev-sub',
+                base: MeasurementBase.PB,
+                quantity: 1,
+                unit: Unit.KG,
+                factorId: 'factor-fc',
+              },
+            ],
+          },
+        },
+        'rest-1',
+      ),
+    ).rejects.toThrow(
+      new BadRequestException('Item de subreceita não aceita fator'),
+    );
   });
 });

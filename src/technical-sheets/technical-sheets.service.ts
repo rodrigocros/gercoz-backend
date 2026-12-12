@@ -659,13 +659,18 @@ export class TechnicalSheetsService {
         item.subrecipeRevisionId,
         restaurantId,
       );
+      const factors = await this.resolveItemFactors(
+        this.prisma,
+        item,
+        restaurantId,
+      );
       items.push({
         kind: item.kind,
         base: item.base,
         quantity: item.quantity,
         unit: item.unit,
-        fc: item.fc ?? null,
-        fco: item.fco ?? null,
+        fc: factors.fc,
+        fco: factors.fco,
         subrecipe,
       });
     }
@@ -944,6 +949,10 @@ export class TechnicalSheetsService {
     factorSource: 'FACTOR' | 'MANUAL' | 'MIXED' | null;
   }> {
     if (item.kind !== SheetItemKind.INGREDIENT || !item.ingredientId) {
+      // Subreceita não consulta fator: fc/fco manuais são aceitos, ids não.
+      if (item.factorId != null || item.fcoFactorId != null) {
+        throw new BadRequestException('Item de subreceita não aceita fator');
+      }
       const fc = item.fc ?? null;
       const fco = item.fco ?? null;
       return {

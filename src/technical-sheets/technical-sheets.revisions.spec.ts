@@ -128,7 +128,11 @@ const mockPrisma = {
   sheetStep: { createMany: jest.fn(), deleteMany: jest.fn() },
   sheetAllergen: { createMany: jest.fn(), deleteMany: jest.fn() },
   ingredient: { findFirst: jest.fn() },
-  yieldFactor: { findFirst: jest.fn(), findMany: jest.fn() },
+  yieldFactor: {
+    findFirst: jest.fn(),
+    findMany: jest.fn(),
+    update: jest.fn(),
+  },
   $transaction: jest.fn(),
 };
 
@@ -542,6 +546,48 @@ describe('TechnicalSheetsService — revisões', () => {
           factorSource: 'FACTOR',
         }),
       );
+
+      const [fcLookup, fcoLookup] = mockPrisma.yieldFactor.findFirst.mock.calls;
+      expect(fcLookup[0]).toEqual({
+        where: {
+          restaurantId: 'rest-1',
+          ingredientId: 'ing-1',
+          status: FactorStatus.APPROVED,
+          kind: FactorKind.FC,
+          AND: [
+            {
+              OR: [
+                { validFrom: null },
+                { validFrom: { lte: expect.any(Date) } },
+              ],
+            },
+            {
+              OR: [{ validTo: null }, { validTo: { gte: expect.any(Date) } }],
+            },
+          ],
+        },
+        orderBy: [{ approvedAt: 'desc' }, { createdAt: 'desc' }],
+      });
+      expect(fcoLookup[0]).toEqual({
+        where: {
+          restaurantId: 'rest-1',
+          ingredientId: 'ing-1',
+          status: FactorStatus.APPROVED,
+          kind: FactorKind.FCO,
+          AND: [
+            {
+              OR: [
+                { validFrom: null },
+                { validFrom: { lte: expect.any(Date) } },
+              ],
+            },
+            {
+              OR: [{ validTo: null }, { validTo: { gte: expect.any(Date) } }],
+            },
+          ],
+        },
+        orderBy: [{ approvedAt: 'desc' }, { createdAt: 'desc' }],
+      });
     });
 
     it('preserva FC/FCo manuais e não consulta fator', async () => {
@@ -668,6 +714,96 @@ describe('TechnicalSheetsService — revisões', () => {
         ),
       ).rejects.toThrow(BadRequestException);
     });
+
+    it('recusa fator explícito com validFrom no futuro', async () => {
+      mockPrisma.technicalSheetRevision.findFirst.mockResolvedValueOnce(
+        draftFixture,
+      );
+      mockPrisma.ingredient.findFirst.mockResolvedValue({
+        id: 'ing-1',
+        restaurantId: 'rest-1',
+        unit: Unit.KG,
+        costPrice: 5.5,
+      });
+      mockPrisma.yieldFactor.findFirst.mockResolvedValue({
+        id: 'factor-fc',
+        restaurantId: 'rest-1',
+        ingredientId: 'ing-1',
+        kind: FactorKind.FC,
+        value: 1.1,
+        status: FactorStatus.APPROVED,
+        validFrom: new Date('2999-01-01'),
+        validTo: null,
+      });
+
+      await expect(
+        service.updateRevision(
+          'sheet-1',
+          'rev-1',
+          {
+            items: [
+              {
+                kind: SheetItemKind.INGREDIENT,
+                ingredientId: 'ing-1',
+                base: MeasurementBase.PB,
+                quantity: 1,
+                unit: Unit.KG,
+                factorId: 'factor-fc',
+              },
+            ],
+          },
+          'rest-1',
+        ),
+      ).rejects.toThrow(new BadRequestException('Fator fora de vigência'));
+
+      expect(mockPrisma.sheetItem.createMany).not.toHaveBeenCalled();
+      expect(mockPrisma.yieldFactor.update).not.toHaveBeenCalled();
+    });
+
+    it('recusa fator explícito com validTo no passado', async () => {
+      mockPrisma.technicalSheetRevision.findFirst.mockResolvedValueOnce(
+        draftFixture,
+      );
+      mockPrisma.ingredient.findFirst.mockResolvedValue({
+        id: 'ing-1',
+        restaurantId: 'rest-1',
+        unit: Unit.KG,
+        costPrice: 5.5,
+      });
+      mockPrisma.yieldFactor.findFirst.mockResolvedValue({
+        id: 'factor-fc',
+        restaurantId: 'rest-1',
+        ingredientId: 'ing-1',
+        kind: FactorKind.FC,
+        value: 1.1,
+        status: FactorStatus.APPROVED,
+        validFrom: null,
+        validTo: new Date('2020-01-01'),
+      });
+
+      await expect(
+        service.updateRevision(
+          'sheet-1',
+          'rev-1',
+          {
+            items: [
+              {
+                kind: SheetItemKind.INGREDIENT,
+                ingredientId: 'ing-1',
+                base: MeasurementBase.PB,
+                quantity: 1,
+                unit: Unit.KG,
+                factorId: 'factor-fc',
+              },
+            ],
+          },
+          'rest-1',
+        ),
+      ).rejects.toThrow(new BadRequestException('Fator fora de vigência'));
+
+      expect(mockPrisma.sheetItem.createMany).not.toHaveBeenCalled();
+      expect(mockPrisma.yieldFactor.update).not.toHaveBeenCalled();
+    });
   });
 
   describe('validação de itens', () => {
@@ -718,6 +854,29 @@ describe('TechnicalSheetsService — revisões', () => {
           'rest-1',
         ),
       ).rejects.toThrow(BadRequestException);
+    });
+
+    it('recusa fator explícito em item de subreceita', async () => {
+      mockPrisma.technicalSheetRevision.findFirst
+        .mockResolvedValueOnce(draftFixture)
+        .mockResolvedValueOnce({
+          id: 'rev-b',
+          status: RevisionStatus.APPROVED,
+          yieldUnit: Unit.KG,
+        });
+
+      await expect(
+        service.updateRevision(
+          'sheet-1',
+          'rev-1',
+          { items: [{ ...subrecipeItem, factorId: 'factor-fc' }] },
+          'rest-1',
+        ),
+      ).rejects.toThrow(
+        new BadRequestException('Item de subreceita não aceita fator'),
+      );
+
+      expect(mockPrisma.sheetItem.createMany).not.toHaveBeenCalled();
     });
 
     it('lança BadRequestException quando a unidade do item é incompatível com o insumo', async () => {
