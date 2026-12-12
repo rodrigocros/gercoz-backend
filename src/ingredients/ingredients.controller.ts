@@ -13,7 +13,7 @@ import { UserRole } from '@prisma/client';
 
 @Controller('ingredients')
 @UseGuards(RolesGuard)
-@Roles(UserRole.ADMIN)
+@Roles(UserRole.ADMIN, UserRole.CHEF)
 export class IngredientsController {
   constructor(private ingredientsService: IngredientsService) {}
 
@@ -94,6 +94,7 @@ export class IngredientsController {
   }
 
   @Delete(':id')
+  @Roles(UserRole.ADMIN)
   @HttpCode(HttpStatus.NO_CONTENT)
   async remove(
     @Param('id') id: string,
