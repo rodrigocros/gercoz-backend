@@ -12,6 +12,7 @@ describe('roles metadata', () => {
   it('allows ADMIN and CHEF on ingredients, ADMIN-only delete', () => {
     expect(rolesOf(IngredientsController)).toEqual([UserRole.ADMIN, UserRole.CHEF]);
     expect(rolesOf(IngredientsController, 'remove')).toEqual([UserRole.ADMIN]);
+    expect(rolesOf(IngredientsController, 'removePurchase')).toEqual([UserRole.ADMIN]);
   });
 
   it('allows ADMIN and CHEF on suppliers, ADMIN-only delete', () => {

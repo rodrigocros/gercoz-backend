@@ -58,6 +58,7 @@ export class IngredientsController {
   }
 
   @Delete(':id/purchases/:purchaseId')
+  @Roles(UserRole.ADMIN)
   @HttpCode(HttpStatus.NO_CONTENT)
   async removePurchase(
     @Param('id') id: string,
