@@ -406,7 +406,7 @@ export class ProductionService {
 
   private closeData(
     dto: CloseProductionOrderDto,
-  ): Prisma.ProductionOrderUpdateInput {
+  ): Prisma.ProductionOrderUpdateManyMutationInput {
     return {
       ...(dto.actualWeight !== undefined ? { actualWeight: dto.actualWeight } : {}),
       ...(dto.actualPortions !== undefined
@@ -483,8 +483,8 @@ export class ProductionService {
       }
 
       const now = new Date();
-      const updated = await tx.productionOrder.update({
-        where: { id },
+      const result = await tx.productionOrder.updateMany({
+        where: { id, restaurantId, status: ProductionStatus.IN_PROGRESS },
         data: {
           ...this.closeData(dto),
           status: ProductionStatus.CLOSED,
@@ -493,10 +493,13 @@ export class ProductionService {
           endAt: order.endAt ?? now,
           version: { increment: 1 },
         },
-        include: ORDER_INCLUDE,
       });
 
-      return this.toDetail(updated);
+      if (result.count === 0) {
+        throw new ConflictException('Só é possível fechar um lote em andamento');
+      }
+
+      return this.reloadDetail(tx, id, restaurantId);
     });
   }
 
@@ -520,8 +523,13 @@ export class ProductionService {
       }
 
       const before = this.auditSnapshot(order);
-      const updated = await tx.productionOrder.update({
-        where: { id },
+      const result = await tx.productionOrder.updateMany({
+        where: {
+          id,
+          restaurantId,
+          status: ProductionStatus.CLOSED,
+          version: dto.version,
+        },
         data: {
           ...this.closeData(dto),
           ...(dto.equipment !== undefined ? { equipment: dto.equipment } : {}),
@@ -532,8 +540,17 @@ export class ProductionService {
           ...(dto.team !== undefined ? { team: dto.team } : {}),
           version: { increment: 1 },
         },
+      });
+
+      if (result.count === 0) {
+        throw new ConflictException('Lote alterado por outro usuário');
+      }
+
+      const updated = await tx.productionOrder.findFirst({
+        where: { id, restaurantId },
         include: ORDER_INCLUDE,
       });
+      if (!updated) throw new NotFoundException('Lote não encontrado');
       const after = this.auditSnapshot(updated);
 
       await tx.auditLog.create({

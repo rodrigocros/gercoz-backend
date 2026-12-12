@@ -836,7 +836,7 @@ const consumptionFixture = {
 describe('ProductionService — fechamento e correção', () => {
   let service: ProductionService;
   const tx = {
-    productionOrder: { findFirst: jest.fn(), update: jest.fn() },
+    productionOrder: { findFirst: jest.fn(), updateMany: jest.fn() },
     auditLog: { create: jest.fn() },
   };
 
@@ -858,24 +858,26 @@ describe('ProductionService — fechamento e correção', () => {
   });
 
   it('fecha lote em andamento e calcula aderência, desvio e custo', async () => {
-    tx.productionOrder.findFirst.mockResolvedValue(
-      orderFixture({
-        status: ProductionStatus.IN_PROGRESS,
-        consumptions: [consumptionFixture],
-      }),
-    );
-    tx.productionOrder.update.mockResolvedValue(
-      orderFixture({
-        status: ProductionStatus.CLOSED,
-        actualWeight: new Prisma.Decimal('3300'),
-        actualPortions: 22,
-        closedBy: 'user-1',
-        closedAt: new Date('2026-12-12T18:00:00Z'),
-        endAt: new Date('2026-12-12T18:00:00Z'),
-        version: 2,
-        consumptions: [consumptionFixture],
-      }),
-    );
+    tx.productionOrder.findFirst
+      .mockResolvedValueOnce(
+        orderFixture({
+          status: ProductionStatus.IN_PROGRESS,
+          consumptions: [consumptionFixture],
+        }),
+      )
+      .mockResolvedValueOnce(
+        orderFixture({
+          status: ProductionStatus.CLOSED,
+          actualWeight: new Prisma.Decimal('3300'),
+          actualPortions: 22,
+          closedBy: 'user-1',
+          closedAt: new Date('2026-12-12T18:00:00Z'),
+          endAt: new Date('2026-12-12T18:00:00Z'),
+          version: 2,
+          consumptions: [consumptionFixture],
+        }),
+      );
+    tx.productionOrder.updateMany.mockResolvedValue({ count: 1 });
 
     const result = await service.close(
       'order-1',
@@ -884,19 +886,21 @@ describe('ProductionService — fechamento e correção', () => {
       'rest-1',
     );
 
-    expect(tx.productionOrder.update).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: { id: 'order-1' },
-        data: expect.objectContaining({
-          actualWeight: 3300,
-          actualPortions: 22,
-          status: ProductionStatus.CLOSED,
-          closedBy: 'user-1',
-          closedAt: expect.any(Date),
-          version: { increment: 1 },
-        }),
+    expect(tx.productionOrder.updateMany).toHaveBeenCalledWith({
+      where: {
+        id: 'order-1',
+        restaurantId: 'rest-1',
+        status: ProductionStatus.IN_PROGRESS,
+      },
+      data: expect.objectContaining({
+        actualWeight: 3300,
+        actualPortions: 22,
+        status: ProductionStatus.CLOSED,
+        closedBy: 'user-1',
+        closedAt: expect.any(Date),
+        version: { increment: 1 },
       }),
-    );
+    });
     expect(result.summary.adherence).toBeCloseTo(22 / 24, 10);
     expect(result.summary.deviationPortions).toBe(-2);
     expect(result.summary.conformingPortions).toBe(22);
@@ -938,6 +942,17 @@ describe('ProductionService — fechamento e correção', () => {
     ).rejects.toThrow(ConflictException);
   });
 
+  it('recusa fechar lote fechado por outra requisição (guarda de escrita)', async () => {
+    tx.productionOrder.findFirst.mockResolvedValue(
+      orderFixture({ status: ProductionStatus.IN_PROGRESS }),
+    );
+    tx.productionOrder.updateMany.mockResolvedValue({ count: 0 });
+
+    await expect(
+      service.close('order-1', { actualPortions: 22 }, 'user-1', 'rest-1'),
+    ).rejects.toThrow(ConflictException);
+  });
+
   it('corrige lote fechado mantendo CLOSED e gravando auditoria', async () => {
     const closed = orderFixture({
       status: ProductionStatus.CLOSED,
@@ -947,12 +962,14 @@ describe('ProductionService — fechamento e correção', () => {
       closedAt: new Date('2026-12-12T18:00:00Z'),
       version: 1,
     });
-    tx.productionOrder.findFirst.mockResolvedValue(closed);
-    tx.productionOrder.update.mockResolvedValue({
-      ...closed,
-      actualPortions: 23,
-      version: 2,
-    });
+    tx.productionOrder.findFirst
+      .mockResolvedValueOnce(closed)
+      .mockResolvedValueOnce({
+        ...closed,
+        actualPortions: 23,
+        version: 2,
+      });
+    tx.productionOrder.updateMany.mockResolvedValue({ count: 1 });
     tx.auditLog.create.mockResolvedValue({ id: 'log-1' });
 
     const result = await service.correct(
@@ -962,15 +979,18 @@ describe('ProductionService — fechamento e correção', () => {
       'rest-1',
     );
 
-    expect(tx.productionOrder.update).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: { id: 'order-1' },
-        data: {
-          actualPortions: 23,
-          version: { increment: 1 },
-        },
-      }),
-    );
+    expect(tx.productionOrder.updateMany).toHaveBeenCalledWith({
+      where: {
+        id: 'order-1',
+        restaurantId: 'rest-1',
+        status: ProductionStatus.CLOSED,
+        version: 1,
+      },
+      data: {
+        actualPortions: 23,
+        version: { increment: 1 },
+      },
+    });
     expect(tx.auditLog.create).toHaveBeenCalledWith({
       data: expect.objectContaining({
         restaurantId: 'rest-1',
@@ -993,6 +1013,23 @@ describe('ProductionService — fechamento e correção', () => {
 
     await expect(
       service.correct('order-1', { version: 1, actualPortions: 23 }, 'admin-1', 'rest-1'),
+    ).rejects.toThrow(ConflictException);
+    expect(tx.auditLog.create).not.toHaveBeenCalled();
+  });
+
+  it('recusa corrigir lote alterado por outra requisição sem gravar auditoria', async () => {
+    tx.productionOrder.findFirst.mockResolvedValue(
+      orderFixture({ status: ProductionStatus.CLOSED, version: 1 }),
+    );
+    tx.productionOrder.updateMany.mockResolvedValue({ count: 0 });
+
+    await expect(
+      service.correct(
+        'order-1',
+        { version: 1, actualPortions: 23 },
+        'admin-1',
+        'rest-1',
+      ),
     ).rejects.toThrow(ConflictException);
     expect(tx.auditLog.create).not.toHaveBeenCalled();
   });
