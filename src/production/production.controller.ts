@@ -6,6 +6,7 @@ import {
   HttpCode,
   HttpStatus,
   Param,
+  Patch,
   Post,
   Query,
   UseGuards,
@@ -15,6 +16,7 @@ import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { CreateProductionOrderDto } from './dto/create-production-order.dto';
+import { UpdateProductionOrderDto } from './dto/update-production-order.dto';
 import { ProductionService } from './production.service';
 
 @Controller('production/orders')
@@ -56,6 +58,36 @@ export class ProductionController {
     @CurrentUser() user: { restaurantId: string },
   ) {
     return this.productionService.findOne(id, user.restaurantId);
+  }
+
+  @Patch(':id')
+  @Roles(UserRole.ADMIN, UserRole.CHEF)
+  async update(
+    @Param('id') id: string,
+    @Body() dto: UpdateProductionOrderDto,
+    @CurrentUser() user: { restaurantId: string },
+  ) {
+    return this.productionService.update(id, dto, user.restaurantId);
+  }
+
+  @Post(':id/start')
+  @HttpCode(HttpStatus.OK)
+  @Roles(UserRole.ADMIN, UserRole.CHEF)
+  async start(
+    @Param('id') id: string,
+    @CurrentUser() user: { restaurantId: string },
+  ) {
+    return this.productionService.start(id, user.restaurantId);
+  }
+
+  @Post(':id/cancel')
+  @HttpCode(HttpStatus.OK)
+  @Roles(UserRole.ADMIN, UserRole.CHEF)
+  async cancel(
+    @Param('id') id: string,
+    @CurrentUser() user: { restaurantId: string },
+  ) {
+    return this.productionService.cancel(id, user.restaurantId);
   }
 
   private parseStatus(status?: string): ProductionStatus | undefined {

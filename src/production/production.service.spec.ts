@@ -245,3 +245,144 @@ describe('ProductionService — criação e leitura', () => {
     );
   });
 });
+
+describe('ProductionService — ciclo', () => {
+  let service: ProductionService;
+  const tx = {
+    productionOrder: {
+      findFirst: jest.fn(),
+      updateMany: jest.fn(),
+    },
+  };
+
+  beforeEach(async () => {
+    jest.resetAllMocks();
+    const module = await Test.createTestingModule({
+      providers: [
+        ProductionService,
+        {
+          provide: PrismaService,
+          useValue: {
+            ...mockPrisma,
+            $transaction: jest.fn((callback) => callback(tx)),
+          },
+        },
+      ],
+    }).compile();
+    service = module.get(ProductionService);
+  });
+
+  it('atualiza lote planejado quando a versão confere', async () => {
+    tx.productionOrder.updateMany.mockResolvedValue({ count: 1 });
+    tx.productionOrder.findFirst.mockResolvedValue(
+      orderFixture({ version: 2, plannedPortions: 30 }),
+    );
+
+    const result = await service.update(
+      'order-1',
+      { version: 1, plannedPortions: 30 },
+      'rest-1',
+    );
+
+    expect(tx.productionOrder.updateMany).toHaveBeenCalledWith({
+      where: {
+        id: 'order-1',
+        restaurantId: 'rest-1',
+        status: ProductionStatus.PLANNED,
+        version: 1,
+      },
+      data: { plannedPortions: 30, version: { increment: 1 } },
+    });
+    expect(result.version).toBe(2);
+  });
+
+  it('recusa versão divergente com 409', async () => {
+    tx.productionOrder.updateMany.mockResolvedValue({ count: 0 });
+    tx.productionOrder.findFirst.mockResolvedValue({ id: 'order-1' });
+
+    await expect(
+      service.update('order-1', { version: 1, plannedPortions: 30 }, 'rest-1'),
+    ).rejects.toThrow(ConflictException);
+  });
+
+  it('não encontra lote de outro restaurante no update', async () => {
+    tx.productionOrder.updateMany.mockResolvedValue({ count: 0 });
+    tx.productionOrder.findFirst.mockResolvedValue(null);
+
+    await expect(
+      service.update('order-1', { version: 1, plannedPortions: 30 }, 'rest-2'),
+    ).rejects.toThrow(NotFoundException);
+  });
+
+  it('inicia lote planejado e incrementa a versão', async () => {
+    tx.productionOrder.findFirst
+      .mockResolvedValueOnce({ id: 'order-1', startAt: null })
+      .mockResolvedValueOnce(
+        orderFixture({
+          status: ProductionStatus.IN_PROGRESS,
+          version: 2,
+        }),
+      );
+    tx.productionOrder.updateMany.mockResolvedValue({ count: 1 });
+
+    const result = await service.start('order-1', 'rest-1');
+
+    expect(tx.productionOrder.updateMany).toHaveBeenCalledWith({
+      where: {
+        id: 'order-1',
+        restaurantId: 'rest-1',
+        status: ProductionStatus.PLANNED,
+      },
+      data: {
+        status: ProductionStatus.IN_PROGRESS,
+        startAt: expect.any(Date),
+        version: { increment: 1 },
+      },
+    });
+    expect(result.status).toBe(ProductionStatus.IN_PROGRESS);
+  });
+
+  it('recusa iniciar lote que não está planejado', async () => {
+    tx.productionOrder.findFirst.mockResolvedValue({ id: 'order-1', startAt: null });
+    tx.productionOrder.updateMany.mockResolvedValue({ count: 0 });
+
+    await expect(service.start('order-1', 'rest-1')).rejects.toThrow(
+      ConflictException,
+    );
+  });
+
+  it('cancela lote planejado ou em andamento', async () => {
+    tx.productionOrder.updateMany.mockResolvedValue({ count: 1 });
+    tx.productionOrder.findFirst.mockResolvedValue(
+      orderFixture({ status: ProductionStatus.CANCELLED, version: 2 }),
+    );
+
+    const result = await service.cancel('order-1', 'rest-1');
+
+    expect(tx.productionOrder.updateMany).toHaveBeenCalledWith({
+      where: {
+        id: 'order-1',
+        restaurantId: 'rest-1',
+        status: {
+          in: [ProductionStatus.PLANNED, ProductionStatus.IN_PROGRESS],
+        },
+      },
+      data: {
+        status: ProductionStatus.CANCELLED,
+        version: { increment: 1 },
+      },
+    });
+    expect(result.status).toBe(ProductionStatus.CANCELLED);
+  });
+
+  it('recusa cancelar lote fechado', async () => {
+    tx.productionOrder.updateMany.mockResolvedValue({ count: 0 });
+    tx.productionOrder.findFirst.mockResolvedValue(
+      orderFixture({ status: ProductionStatus.CLOSED }),
+    );
+
+    await expect(service.cancel('order-1', 'rest-1')).rejects.toThrow(
+      ConflictException,
+    );
+  });
+});

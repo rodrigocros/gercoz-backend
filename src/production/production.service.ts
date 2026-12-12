@@ -6,6 +6,7 @@ import {
 import { Prisma, ProductionStatus, RevisionStatus } from '@prisma/client';
 import { PrismaService } from '../common/prisma.service';
 import { CreateProductionOrderDto } from './dto/create-production-order.dto';
+import { UpdateProductionOrderDto } from './dto/update-production-order.dto';
 import { consumptionCost, summarizeLot } from './production.calculation';
 import {
   ProductionConsumptionDetail,
@@ -119,6 +120,133 @@ export class ProductionService {
 
   async findOne(id: string, restaurantId: string) {
     const order = await this.prisma.productionOrder.findFirst({
+      where: { id, restaurantId },
+      include: ORDER_INCLUDE,
+    });
+    if (!order) throw new NotFoundException('Lote não encontrado');
+    return this.toDetail(order);
+  }
+
+  async update(
+    id: string,
+    dto: UpdateProductionOrderDto,
+    restaurantId: string,
+  ): Promise<ProductionOrderDetail> {
+    return this.prisma.$transaction(async (tx) => {
+      const result = await tx.productionOrder.updateMany({
+        where: {
+          id,
+          restaurantId,
+          status: ProductionStatus.PLANNED,
+          version: dto.version,
+        },
+        data: {
+          ...this.planningData(dto),
+          version: { increment: 1 },
+        },
+      });
+
+      if (result.count === 0) {
+        const exists = await tx.productionOrder.findFirst({
+          where: { id, restaurantId },
+          select: { id: true },
+        });
+        if (!exists) throw new NotFoundException('Lote não encontrado');
+        throw new ConflictException(
+          'Lote alterado por outro usuário ou fora do status planejado',
+        );
+      }
+
+      return this.reloadDetail(tx, id, restaurantId);
+    });
+  }
+
+  async start(id: string, restaurantId: string): Promise<ProductionOrderDetail> {
+    return this.prisma.$transaction(async (tx) => {
+      const order = await tx.productionOrder.findFirst({
+        where: { id, restaurantId },
+        select: { id: true, startAt: true },
+      });
+      if (!order) throw new NotFoundException('Lote não encontrado');
+
+      const result = await tx.productionOrder.updateMany({
+        where: { id, restaurantId, status: ProductionStatus.PLANNED },
+        data: {
+          status: ProductionStatus.IN_PROGRESS,
+          startAt: order.startAt ?? new Date(),
+          version: { increment: 1 },
+        },
+      });
+      if (result.count === 0) {
+        throw new ConflictException('Só é possível iniciar um lote planejado');
+      }
+
+      return this.reloadDetail(tx, id, restaurantId);
+    });
+  }
+
+  async cancel(id: string, restaurantId: string): Promise<ProductionOrderDetail> {
+    return this.prisma.$transaction(async (tx) => {
+      const result = await tx.productionOrder.updateMany({
+        where: {
+          id,
+          restaurantId,
+          status: {
+            in: [ProductionStatus.PLANNED, ProductionStatus.IN_PROGRESS],
+          },
+        },
+        data: {
+          status: ProductionStatus.CANCELLED,
+          version: { increment: 1 },
+        },
+      });
+
+      if (result.count === 0) {
+        const exists = await tx.productionOrder.findFirst({
+          where: { id, restaurantId },
+          select: { id: true },
+        });
+        if (!exists) throw new NotFoundException('Lote não encontrado');
+        throw new ConflictException(
+          'Só é possível cancelar lote planejado ou em andamento',
+        );
+      }
+
+      return this.reloadDetail(tx, id, restaurantId);
+    });
+  }
+
+  private planningData(
+    dto: UpdateProductionOrderDto,
+  ): Prisma.ProductionOrderUpdateManyMutationInput {
+    return {
+      ...(dto.plannedWeight !== undefined
+        ? { plannedWeight: dto.plannedWeight }
+        : {}),
+      ...(dto.plannedPortions !== undefined
+        ? { plannedPortions: dto.plannedPortions }
+        : {}),
+      ...(dto.packagingCost !== undefined
+        ? { packagingCost: dto.packagingCost }
+        : {}),
+      ...(dto.otherCosts !== undefined ? { otherCosts: dto.otherCosts } : {}),
+      ...(dto.equipment !== undefined ? { equipment: dto.equipment } : {}),
+      ...(dto.program !== undefined ? { program: dto.program } : {}),
+      ...(dto.gn !== undefined ? { gn: dto.gn } : {}),
+      ...(dto.batches !== undefined ? { batches: dto.batches } : {}),
+      ...(dto.shift !== undefined ? { shift: dto.shift } : {}),
+      ...(dto.team !== undefined ? { team: dto.team } : {}),
+      ...(dto.startAt !== undefined ? { startAt: new Date(dto.startAt) } : {}),
+      ...(dto.notes !== undefined ? { notes: dto.notes } : {}),
+    };
+  }
+
+  private async reloadDetail(
+    tx: Prisma.TransactionClient,
+    id: string,
+    restaurantId: string,
+  ): Promise<ProductionOrderDetail> {
+    const order = await tx.productionOrder.findFirst({
       where: { id, restaurantId },
       include: ORDER_INCLUDE,
     });
