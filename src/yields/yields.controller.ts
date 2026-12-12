@@ -16,6 +16,8 @@ import { FactorStatus, UserRole } from '@prisma/client';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { RolesGuard } from '../auth/guards/roles.guard';
+import { AggregateTrialsDto } from './dto/aggregate-trials.dto';
+import { CreateFactorFromTrialsDto } from './dto/create-factor-from-trials.dto';
 import { CreateYieldFactorDto } from './dto/create-yield-factor.dto';
 import { CreateYieldTrialDto } from './dto/create-yield-trial.dto';
 import { UpdateYieldFactorDto } from './dto/update-yield-factor.dto';
@@ -48,6 +50,19 @@ export class YieldsController {
     @CurrentUser() user: { userId: string; restaurantId: string },
   ) {
     return this.yieldsService.createFactor(dto, user.userId, user.restaurantId);
+  }
+
+  @Post('factors/from-trials')
+  @HttpCode(HttpStatus.CREATED)
+  async createFactorFromTrials(
+    @Body() dto: CreateFactorFromTrialsDto,
+    @CurrentUser() user: { userId: string; restaurantId: string },
+  ) {
+    return this.yieldsService.createFactorFromTrials(
+      dto,
+      user.userId,
+      user.restaurantId,
+    );
   }
 
   @Patch('factors/:id')
@@ -98,6 +113,15 @@ export class YieldsController {
     @CurrentUser() user: { restaurantId: string },
   ) {
     return this.yieldsService.createTrial(dto, user.restaurantId);
+  }
+
+  @Post('trials/aggregate')
+  @HttpCode(HttpStatus.OK)
+  async aggregateTrials(
+    @Body() dto: AggregateTrialsDto,
+    @CurrentUser() user: { restaurantId: string },
+  ) {
+    return this.yieldsService.aggregateTrials(dto, user.restaurantId);
   }
 
   @Get('trials/:id')

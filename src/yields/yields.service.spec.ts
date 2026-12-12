@@ -336,3 +336,120 @@ describe('YieldsService — ensaios', () => {
     );
   });
 });
+
+describe('YieldsService — AF-R07', () => {
+  let service: YieldsService;
+
+  beforeEach(async () => {
+    jest.resetAllMocks();
+    const module: TestingModule = await Test.createTestingModule({
+      providers: [
+        YieldsService,
+        { provide: PrismaService, useValue: mockPrisma },
+      ],
+    }).compile();
+    service = module.get<YieldsService>(YieldsService);
+  });
+
+  it('agrega ΣPC/ΣPL por insumo e critérios', async () => {
+    mockPrisma.ingredient.findFirst.mockResolvedValue({ id: 'ing-1' });
+    mockPrisma.yieldTrial.findMany.mockResolvedValue([
+      { pb: 5.5, pl: 5, pc: 3.6 },
+      { pb: 5.4, pl: 5, pc: 3.5 },
+      { pb: 5.6, pl: 5.1, pc: 3.6 },
+    ]);
+
+    const result = await service.aggregateTrials(
+      { ingredientId: 'ing-1', method: 'Cozimento' },
+      'rest-1',
+    );
+
+    expect(mockPrisma.yieldTrial.findMany).toHaveBeenCalledWith({
+      where: {
+        restaurantId: 'rest-1',
+        ingredientId: 'ing-1',
+        method: 'Cozimento',
+      },
+      orderBy: { performedAt: 'asc' },
+    });
+    expect(result.count).toBe(3);
+    expect(result.fco).toBeCloseTo(10.7 / 15.1, 10);
+    expect(result.minFco).toBeCloseTo(0.7, 10);
+    expect(result.maxFco).toBeCloseTo(0.72, 10);
+  });
+
+  it('cria fator MEASURED com sampleSize igual ao número de ensaios', async () => {
+    mockPrisma.ingredient.findFirst.mockResolvedValue({ id: 'ing-1' });
+    mockPrisma.yieldTrial.findMany.mockResolvedValue([
+      { pb: 5.5, pl: 5, pc: 3.6 },
+      { pb: 5.4, pl: 5, pc: 3.5 },
+      { pb: 5.6, pl: 5.1, pc: 3.6 },
+    ]);
+    mockPrisma.yieldFactor.create.mockResolvedValue({ id: 'factor-new' });
+
+    await service.createFactorFromTrials(
+      {
+        kind: FactorKind.FCO,
+        ingredientId: 'ing-1',
+        method: 'Cozimento',
+        performedFrom: '2026-02-01',
+        performedTo: '2026-02-28',
+      },
+      'user-1',
+      'rest-1',
+    );
+
+    expect(mockPrisma.yieldFactor.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        restaurantId: 'rest-1',
+        createdBy: 'user-1',
+        status: FactorStatus.MEASURED,
+        kind: FactorKind.FCO,
+        ingredientId: 'ing-1',
+        sampleSize: 3,
+        source: 'AF-R07',
+        value: expect.closeTo(10.7 / 15.1, 10),
+      }),
+    });
+  });
+
+  it('recusa criar fator sem nenhum ensaio comparável', async () => {
+    mockPrisma.ingredient.findFirst.mockResolvedValue({ id: 'ing-1' });
+    mockPrisma.yieldTrial.findMany.mockResolvedValue([]);
+
+    await expect(
+      service.createFactorFromTrials(
+        { kind: FactorKind.FCO, ingredientId: 'ing-1' },
+        'user-1',
+        'rest-1',
+      ),
+    ).rejects.toThrow(BadRequestException);
+    expect(mockPrisma.yieldFactor.create).not.toHaveBeenCalled();
+  });
+
+  it('aplica o período na consulta dos ensaios', async () => {
+    mockPrisma.ingredient.findFirst.mockResolvedValue({ id: 'ing-1' });
+    mockPrisma.yieldTrial.findMany.mockResolvedValue([]);
+
+    await service.aggregateTrials(
+      {
+        ingredientId: 'ing-1',
+        performedFrom: '2026-02-01',
+        performedTo: '2026-02-28',
+      },
+      'rest-1',
+    );
+
+    expect(mockPrisma.yieldTrial.findMany).toHaveBeenCalledWith({
+      where: {
+        restaurantId: 'rest-1',
+        ingredientId: 'ing-1',
+        performedAt: {
+          gte: new Date('2026-02-01'),
+          lte: new Date('2026-02-28'),
+        },
+      },
+      orderBy: { performedAt: 'asc' },
+    });
+  });
+});

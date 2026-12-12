@@ -7,11 +7,16 @@ import {
 import { FactorStatus, Prisma } from '@prisma/client';
 import { PrismaService } from '../common/prisma.service';
 import { CalculationError } from '../technical-sheets/calculation/units';
+import { AggregateTrialsDto } from './dto/aggregate-trials.dto';
+import { CreateFactorFromTrialsDto } from './dto/create-factor-from-trials.dto';
 import { CreateYieldFactorDto } from './dto/create-yield-factor.dto';
 import { CreateYieldTrialDto } from './dto/create-yield-trial.dto';
 import { UpdateYieldFactorDto } from './dto/update-yield-factor.dto';
 import {
+  AggregatedTrials,
+  aggregateTrials as aggregateTrialMeasurements,
   computeTrialFactors,
+  factorValueForKind,
   TrialFactors,
   TrialMeasurements,
 } from './yields.calculation';
@@ -190,6 +195,96 @@ export class YieldsService {
     });
     if (!trial) throw new NotFoundException('Ensaio não encontrado');
     return trial;
+  }
+
+  async aggregateTrials(
+    dto: AggregateTrialsDto,
+    restaurantId: string,
+  ): Promise<AggregatedTrials> {
+    await this.assertIngredient(dto.ingredientId, restaurantId);
+
+    const trials = await this.prisma.yieldTrial.findMany({
+      where: this.buildTrialAggregateWhere(dto, restaurantId),
+      orderBy: { performedAt: 'asc' },
+    });
+
+    // Sem ensaios a agregação é vazia, não um erro: quem decide recusar é o
+    // consumidor (ex.: criar fator medido).
+    return aggregateTrialMeasurements(
+      trials.map((trial) => ({
+        pb: Number(trial.pb),
+        pl: Number(trial.pl),
+        pc: Number(trial.pc),
+      })),
+    );
+  }
+
+  async createFactorFromTrials(
+    dto: CreateFactorFromTrialsDto,
+    userId: string,
+    restaurantId: string,
+  ) {
+    const aggregate = await this.aggregateTrials(dto, restaurantId);
+
+    if (aggregate.count === 0) {
+      throw new BadRequestException(
+        'Nenhum ensaio encontrado para os critérios',
+      );
+    }
+
+    return this.prisma.yieldFactor.create({
+      data: {
+        restaurantId,
+        createdBy: userId,
+        status: FactorStatus.MEASURED,
+        kind: dto.kind,
+        ingredientId: dto.ingredientId,
+        value: this.factorValueOrFail(dto.kind, aggregate),
+        sampleSize: aggregate.count,
+        cut: dto.cut ?? null,
+        method: dto.method ?? null,
+        equipment: dto.equipment ?? null,
+        weighingPoint: dto.weighingPoint ?? null,
+        source: dto.source ?? 'AF-R07',
+        sourceRef: dto.sourceRef ?? null,
+        validFrom: this.toDate(dto.validFrom) ?? null,
+        validTo: this.toDate(dto.validTo) ?? null,
+        notes: dto.notes ?? null,
+      },
+    });
+  }
+
+  private buildTrialAggregateWhere(
+    dto: AggregateTrialsDto,
+    restaurantId: string,
+  ): Prisma.YieldTrialWhereInput {
+    const performedAt: Prisma.DateTimeFilter = {};
+    if (dto.performedFrom) performedAt.gte = this.toDate(dto.performedFrom);
+    if (dto.performedTo) performedAt.lte = this.toDate(dto.performedTo);
+
+    return {
+      restaurantId,
+      ingredientId: dto.ingredientId,
+      ...(dto.method ? { method: dto.method } : {}),
+      ...(dto.equipment ? { equipment: dto.equipment } : {}),
+      ...(dto.weighingPoint ? { weighingPoint: dto.weighingPoint } : {}),
+      ...(dto.performedFrom || dto.performedTo ? { performedAt } : {}),
+    };
+  }
+
+  private factorValueOrFail(
+    kind: CreateFactorFromTrialsDto['kind'],
+    aggregate: AggregatedTrials,
+  ): number {
+    try {
+      return factorValueForKind(kind, aggregate);
+    } catch (error) {
+      // Agregação sem valor é entrada inválida, não falha do servidor.
+      if (error instanceof CalculationError) {
+        throw new BadRequestException(error.message);
+      }
+      throw error;
+    }
   }
 
   private async findFactorOrFail(id: string, restaurantId: string) {
