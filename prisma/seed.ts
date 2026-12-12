@@ -7,6 +7,9 @@ import {
   OrderType,
   OrderStatus,
   PurchaseSource,
+  RevisionStatus,
+  SheetItemKind,
+  MeasurementBase,
 } from '@prisma/client';
 import { PrismaPg } from '@prisma/adapter-pg';
 import * as bcrypt from 'bcryptjs';
@@ -196,6 +199,7 @@ const restaurant1Config: RestaurantSeedConfig = {
     { name: 'Alface', unit: Unit.UN, costPrice: 2.5, supplier: 'Hortifruti', stock: 30, minStock: 10 },
     { name: 'Peito de frango', unit: Unit.KG, costPrice: 18.0, supplier: 'Frigorífico', stock: 15, minStock: 3 },
     { name: 'Pão de hambúrguer', unit: Unit.UN, costPrice: 1.5, supplier: 'Padaria', stock: 50, minStock: 10 },
+    { name: 'Frango inteiro', unit: Unit.KG, costPrice: 20.0, supplier: 'Frigorífico', stock: 10, minStock: 2 },
   ],
   products: [
     { name: 'X-Burguer', categoryIndex: 0, salePrice: 18.0, preparationTime: 15,
@@ -361,6 +365,8 @@ async function main() {
     TRUNCATE TABLE
       "UserRestaurant", "RefreshToken", "OrderItem", "Order",
       "RecipeItem", "Product", "Category", "Purchase",
+      "AuditLog", "SheetAllergen", "SheetStep", "SheetItem",
+      "TechnicalSheetRevision", "TechnicalSheet",
       "IngredientPriceHistory", "Ingredient", "Supplier",
       "User", "Restaurant"
     CASCADE
@@ -384,6 +390,7 @@ async function main() {
   const adminPassword = await bcrypt.hash('admin123', 10);
   const cashierPassword = await bcrypt.hash('cashier123', 10);
   const cookPassword = await bcrypt.hash('cook123', 10);
+  const chefPassword = await bcrypt.hash('chef123', 10);
 
   const admin = await prisma.user.create({
     data: { name: 'Admin', email: 'admin@demo.com', password: adminPassword },
@@ -394,8 +401,11 @@ async function main() {
   await prisma.user.create({
     data: { name: 'Cozinheiro', email: 'cozinha@demo.com', password: cookPassword },
   });
+  const chef = await prisma.user.create({
+    data: { name: 'Chef', email: 'chef@demo.com', password: chefPassword },
+  });
 
-  console.log('Users created: 3');
+  console.log('Users created: 4');
 
   for (const rest of [restaurant1, restaurant2, restaurant3, restaurant4]) {
     await prisma.userRestaurant.create({
@@ -405,8 +415,11 @@ async function main() {
   await prisma.userRestaurant.create({
     data: { userId: cashier.id, restaurantId: restaurant1.id, role: UserRole.CASHIER },
   });
+  await prisma.userRestaurant.create({
+    data: { userId: chef.id, restaurantId: restaurant1.id, role: UserRole.CHEF },
+  });
 
-  console.log('Memberships: admin→4 restaurants, cashier→1 restaurant');
+  console.log('Memberships: admin→4 restaurants, cashier→1 restaurant, chef→1 restaurant');
 
   await seedRestaurantData(restaurant1.id, admin.id, cashier.id, restaurant1Config);
   console.log(`${restaurant1.name}: seeded`);
@@ -420,11 +433,63 @@ async function main() {
   await seedRestaurantData(restaurant4.id, admin.id, admin.id, restaurant4Config);
   console.log(`${restaurant4.name}: seeded`);
 
+  const chicken = await prisma.ingredient.findFirstOrThrow({
+    where: { restaurantId: restaurant1.id, name: 'Frango inteiro' },
+  });
+  const approvedAt = new Date();
+  await prisma.technicalSheet.create({
+    data: {
+      restaurantId: restaurant1.id,
+      code: 'PROT-001',
+      name: 'Peito de frango desfiado',
+      sector: 'Cozinha quente',
+      revisions: {
+        create: {
+          revisionNumber: 1,
+          status: RevisionStatus.APPROVED,
+          yieldWeight: 3.6,
+          yieldUnit: Unit.KG,
+          standardPortion: 150,
+          portionUnit: Unit.G,
+          plannedPortions: 24,
+          createdBy: chef.id,
+          approvedBy: chef.id,
+          approvedAt,
+          validFrom: approvedAt,
+          changeReason: 'Versão inicial (exemplo dos documentos)',
+          items: {
+            create: [{
+              sortOrder: 0,
+              kind: SheetItemKind.INGREDIENT,
+              ingredientId: chicken.id,
+              base: MeasurementBase.PC,
+              quantity: 3.6,
+              unit: Unit.KG,
+              fc: 1.1,
+              fco: 0.72,
+            }],
+          },
+          steps: {
+            create: [{
+              sortOrder: 0,
+              procedure: 'Cozinhar, resfriar e desfiar',
+              controlPoint: 'Temperatura interna',
+              criterion: '≥ 74 °C',
+            }],
+          },
+          allergens: { create: [] },
+        },
+      },
+    },
+  });
+  console.log('Technical sheet PROT-001: seeded');
+
   console.log('');
   console.log('Seed completed successfully!');
   console.log('');
   console.log('Login credentials:');
   console.log('  Admin (4 empresas): admin@demo.com   / admin123');
+  console.log('  Chef  (1 empresa):  chef@demo.com    / chef123');
   console.log('  Caixa (1 empresa):  caixa@demo.com   / cashier123');
   console.log('  Cook  (sem acesso): cozinha@demo.com / cook123');
 }
