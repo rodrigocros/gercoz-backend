@@ -580,7 +580,7 @@ git commit -m "feat(yields): add factor CRUD and approval"
   findTrials(query: { sheetRevisionId?: string; ingredientId?: string }, restaurantId: string)
   findTrial(id: string, restaurantId: string)
   ```
-  DTO: `{ sheetRevisionId?, ingredientId?, factorId?, lotCode?, performedAt, operator?, method?, equipment?, weighingPoint?, pb, pl, pc, trimmings?, broth?, notes? }`. O servidor calcula e grava `fc`, `fco` e `globalYield`.
+  DTO: `{ sheetRevisionId?, ingredientId?, factorId?, lotCode?, performedAt, operator?, method?, equipment?, weighingPoint?, pb, pl, pc, trimmings?, broth?, notes? }`. O servidor calcula e grava `fc`, `fco` e `globalYield`. `pb`, `pl` e `pc` são obrigatórios e **maiores que zero** (`@ToNumber() @IsNumber() @IsPositive()`), inclusive `pc`: peso final zero/negativo não é ensaio válido.
 
 - [ ] **Step 1: Escrever os testes que falham (append ao spec)**
 
