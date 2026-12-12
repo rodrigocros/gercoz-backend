@@ -54,6 +54,11 @@ export class TechnicalSheetsController {
     return this.technicalSheetsService.calculate(dto, user.restaurantId);
   }
 
+  @Get('revisions/approved')
+  async findApprovedRevisions(@CurrentUser() user: { restaurantId: string }) {
+    return this.technicalSheetsService.findApprovedRevisions(user.restaurantId);
+  }
+
   @Get(':id')
   async findOne(
     @Param('id') id: string,

@@ -47,6 +47,20 @@ export interface PurchaseNeed {
   unit: Unit;
 }
 
+export interface ApprovedRevisionSummary {
+  id: string;
+  revisionNumber: number;
+  sheetId: string;
+  sheet: { id: string; code: string; name: string };
+  yieldWeight: number | null;
+  yieldUnit: Unit;
+  standardPortion: number | null;
+  portionUnit: Unit;
+  plannedPortions: number | null;
+  leftoverPolicy: LeftoverPolicy;
+  approvedAt: Date | null;
+}
+
 export interface SheetTotals {
   targetUseful: number;
   scale: number;

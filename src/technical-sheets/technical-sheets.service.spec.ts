@@ -49,7 +49,7 @@ const mockPrisma = {
     create: jest.fn(),
     updateMany: jest.fn(),
   },
-  technicalSheetRevision: { update: jest.fn() },
+  technicalSheetRevision: { update: jest.fn(), findMany: jest.fn() },
   product: { findFirst: jest.fn() },
   $transaction: jest.fn(async (cb: any) => cb(mockPrisma)),
 };
@@ -269,6 +269,56 @@ describe('TechnicalSheetsService', () => {
       const result = await service.findAll({}, 'rest-1');
 
       expect(result[0].latestRevision).toBeNull();
+    });
+  });
+
+  describe('findApprovedRevisions', () => {
+    it('lista revisões aprovadas e não supersedidas do restaurante', async () => {
+      mockPrisma.technicalSheetRevision.findMany.mockResolvedValue([
+        {
+          id: 'rev-1',
+          revisionNumber: 1,
+          sheetId: 'sheet-1',
+          sheet: { id: 'sheet-1', code: 'PROT-001', name: 'Peito de frango' },
+          yieldWeight: 3.6,
+          yieldUnit: 'KG',
+          standardPortion: 150,
+          portionUnit: 'G',
+          plannedPortions: 24,
+          leftoverPolicy: 'ALL_TO_PORTIONS',
+          approvedAt: new Date('2026-12-12'),
+        },
+      ]);
+
+      const rows = await service.findApprovedRevisions('rest-1');
+
+      expect(mockPrisma.technicalSheetRevision.findMany).toHaveBeenCalledWith({
+        where: {
+          status: 'APPROVED',
+          supersededAt: null,
+          sheet: { restaurantId: 'rest-1' },
+        },
+        select: {
+          id: true,
+          revisionNumber: true,
+          sheetId: true,
+          sheet: { select: { id: true, code: true, name: true } },
+          yieldWeight: true,
+          yieldUnit: true,
+          standardPortion: true,
+          portionUnit: true,
+          plannedPortions: true,
+          leftoverPolicy: true,
+          approvedAt: true,
+        },
+        orderBy: [{ sheet: { name: 'asc' } }, { revisionNumber: 'desc' }],
+      });
+      expect(rows[0].id).toBe('rev-1');
+    });
+
+    it('devolve lista vazia quando não há revisão aprovada', async () => {
+      mockPrisma.technicalSheetRevision.findMany.mockResolvedValue([]);
+      await expect(service.findApprovedRevisions('rest-1')).resolves.toEqual([]);
     });
   });
 

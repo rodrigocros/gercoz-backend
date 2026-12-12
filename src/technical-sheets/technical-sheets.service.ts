@@ -29,6 +29,7 @@ import { UpdateRevisionDto } from './dto/update-revision.dto';
 import { UpdateTechnicalSheetDto } from './dto/update-technical-sheet.dto';
 import { computeTotals } from './technical-sheets.totals';
 import {
+  ApprovedRevisionSummary,
   SheetTotals,
   TotalsItem,
   TotalsRevision,
@@ -156,6 +157,38 @@ export class TechnicalSheetsService {
     });
     if (!sheet) throw new NotFoundException(`Technical sheet ${id} not found`);
     return sheet;
+  }
+
+  async findApprovedRevisions(
+    restaurantId: string,
+  ): Promise<ApprovedRevisionSummary[]> {
+    const revisions = await this.prisma.technicalSheetRevision.findMany({
+      where: {
+        status: RevisionStatus.APPROVED,
+        supersededAt: null,
+        sheet: { restaurantId },
+      },
+      select: {
+        id: true,
+        revisionNumber: true,
+        sheetId: true,
+        sheet: { select: { id: true, code: true, name: true } },
+        yieldWeight: true,
+        yieldUnit: true,
+        standardPortion: true,
+        portionUnit: true,
+        plannedPortions: true,
+        leftoverPolicy: true,
+        approvedAt: true,
+      },
+      orderBy: [{ sheet: { name: 'asc' } }, { revisionNumber: 'desc' }],
+    });
+
+    return revisions.map((revision) => ({
+      ...revision,
+      yieldWeight: this.numberOrNull(revision.yieldWeight),
+      standardPortion: this.numberOrNull(revision.standardPortion),
+    }));
   }
 
   async create(
