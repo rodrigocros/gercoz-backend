@@ -17,6 +17,7 @@ import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { CreateConsumptionDto } from './dto/create-consumption.dto';
+import { CreateControlDto } from './dto/create-control.dto';
 import { CreateProductionOrderDto } from './dto/create-production-order.dto';
 import { UpdateConsumptionDto } from './dto/update-consumption.dto';
 import { UpdateProductionOrderDto } from './dto/update-production-order.dto';
@@ -133,6 +134,17 @@ export class ProductionController {
       consumptionId,
       user.restaurantId,
     );
+  }
+
+  @Post(':id/controls')
+  @HttpCode(HttpStatus.CREATED)
+  @Roles(UserRole.ADMIN, UserRole.CHEF)
+  async addControl(
+    @Param('id') id: string,
+    @Body() dto: CreateControlDto,
+    @CurrentUser() user: { restaurantId: string },
+  ) {
+    return this.productionService.addControl(id, dto, user.restaurantId);
   }
 
   private parseStatus(status?: string): ProductionStatus | undefined {

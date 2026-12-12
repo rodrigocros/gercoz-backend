@@ -5,6 +5,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import {
+  ControlType,
   LeftoverPolicy,
   Prisma,
   ProductionStatus,
@@ -688,5 +689,121 @@ describe('ProductionService — remoção de consumo', () => {
     await expect(
       service.removeConsumption('order-1', 'cons-x', 'rest-1'),
     ).rejects.toThrow(NotFoundException);
+  });
+});
+
+describe('ProductionService — controles', () => {
+  let service: ProductionService;
+  const tx = {
+    productionOrder: { findFirst: jest.fn() },
+    productionControl: { create: jest.fn() },
+  };
+
+  beforeEach(async () => {
+    jest.resetAllMocks();
+    const module = await Test.createTestingModule({
+      providers: [
+        ProductionService,
+        {
+          provide: PrismaService,
+          useValue: {
+            ...mockPrisma,
+            $transaction: jest.fn((callback) => callback(tx)),
+          },
+        },
+      ],
+    }).compile();
+    service = module.get(ProductionService);
+  });
+
+  it('registra controle com data convertida', async () => {
+    tx.productionOrder.findFirst.mockResolvedValue({
+      id: 'order-1',
+      status: ProductionStatus.IN_PROGRESS,
+    });
+    tx.productionControl.create.mockResolvedValue({
+      id: 'ctrl-1',
+      orderId: 'order-1',
+      stepId: null,
+      type: ControlType.TEMPERATURE,
+      measuredAt: new Date('2026-12-12T12:00:00Z'),
+      value: new Prisma.Decimal('72'),
+      unit: 'C',
+      limitMin: new Prisma.Decimal('70'),
+      limitMax: new Prisma.Decimal('75'),
+      popRef: null,
+      operator: 'Chef',
+      action: null,
+      notes: null,
+    });
+
+    const result = await service.addControl(
+      'order-1',
+      {
+        type: ControlType.TEMPERATURE,
+        measuredAt: '2026-12-12T12:00:00.000Z',
+        value: 72,
+        unit: 'C',
+        limitMin: 70,
+        limitMax: 75,
+        operator: 'Chef',
+      },
+      'rest-1',
+    );
+
+    expect(tx.productionControl.create).toHaveBeenCalledWith({
+      data: {
+        orderId: 'order-1',
+        type: ControlType.TEMPERATURE,
+        measuredAt: new Date('2026-12-12T12:00:00Z'),
+        value: 72,
+        unit: 'C',
+        limitMin: 70,
+        limitMax: 75,
+        popRef: null,
+        operator: 'Chef',
+        action: null,
+        notes: null,
+      },
+    });
+    expect(result.value).toBe(72);
+    expect(result.limitMax).toBe(75);
+  });
+
+  it('recusa limite mínimo maior que o máximo', async () => {
+    await expect(
+      service.addControl(
+        'order-1',
+        {
+          type: ControlType.TEMPERATURE,
+          measuredAt: '2026-12-12T12:00:00.000Z',
+          value: 72,
+          unit: 'C',
+          limitMin: 80,
+          limitMax: 75,
+        },
+        'rest-1',
+      ),
+    ).rejects.toThrow(BadRequestException);
+  });
+
+  it('recusa controle fora de lote em andamento', async () => {
+    tx.productionOrder.findFirst.mockResolvedValue({
+      id: 'order-1',
+      status: ProductionStatus.PLANNED,
+    });
+
+    await expect(
+      service.addControl(
+        'order-1',
+        {
+          type: ControlType.TIME,
+          measuredAt: '2026-12-12T12:00:00.000Z',
+          value: 5,
+          unit: 'MIN',
+        },
+        'rest-1',
+      ),
+    ).rejects.toThrow(ConflictException);
   });
 });

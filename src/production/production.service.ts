@@ -8,6 +8,7 @@ import { Prisma, ProductionStatus, RevisionStatus } from '@prisma/client';
 import { PrismaService } from '../common/prisma.service';
 import { convertQuantity, CalculationError } from '../technical-sheets/calculation/units';
 import { CreateConsumptionDto } from './dto/create-consumption.dto';
+import { CreateControlDto } from './dto/create-control.dto';
 import { CreateProductionOrderDto } from './dto/create-production-order.dto';
 import { UpdateConsumptionDto } from './dto/update-consumption.dto';
 import { UpdateProductionOrderDto } from './dto/update-production-order.dto';
@@ -348,6 +349,51 @@ export class ProductionService {
         where: { id: consumptionId, orderId: id },
       });
       if (result.count === 0) throw new NotFoundException('Consumo não encontrado');
+    });
+  }
+
+  async addControl(
+    id: string,
+    dto: CreateControlDto,
+    restaurantId: string,
+  ): Promise<ProductionControlDetail> {
+    if (
+      dto.limitMin !== undefined &&
+      dto.limitMax !== undefined &&
+      dto.limitMin > dto.limitMax
+    ) {
+      throw new BadRequestException('Limite mínimo não pode exceder o máximo');
+    }
+
+    return this.prisma.$transaction(async (tx) => {
+      const order = await tx.productionOrder.findFirst({
+        where: { id, restaurantId },
+        select: { id: true, status: true },
+      });
+      if (!order) throw new NotFoundException('Lote não encontrado');
+      if (order.status !== ProductionStatus.IN_PROGRESS) {
+        throw new ConflictException(
+          'Controle só pode ser registrado em lote em andamento',
+        );
+      }
+
+      const control = await tx.productionControl.create({
+        data: {
+          orderId: id,
+          type: dto.type,
+          measuredAt: new Date(dto.measuredAt),
+          value: dto.value,
+          unit: dto.unit,
+          limitMin: dto.limitMin ?? null,
+          limitMax: dto.limitMax ?? null,
+          popRef: dto.popRef ?? null,
+          operator: dto.operator ?? null,
+          action: dto.action ?? null,
+          notes: dto.notes ?? null,
+        },
+      });
+
+      return this.toControl(control);
     });
   }
 
