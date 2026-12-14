@@ -84,6 +84,8 @@
 
 - [ ] **Step 1: Write the failing tests**
 
+Antes de anexar os blocos abaixo, remova o teste existente `não oferece corrigir nesta fase` de `src/lib/production.test.ts` (ele afirma `allowedActions('CLOSED', 'ADMIN') === ['export']`, o comportamento que esta task substitui). Mantenha os demais testes do `describe('allowedActions')` (`PLANNED` e `COOK`/`CASHIER`).
+
 Append to `src/lib/production.test.ts` and extend the import list at the top:
 
 ```ts
