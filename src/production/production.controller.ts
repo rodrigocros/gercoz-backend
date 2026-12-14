@@ -177,12 +177,16 @@ export class ProductionController {
   async exportCsv(
     @Param('id') id: string,
     @Query('format') format: string | undefined,
-    @CurrentUser() user: { restaurantId: string },
+    @CurrentUser() user: { restaurantId: string; role: UserRole },
   ) {
     if (format !== undefined && format !== 'csv') {
       throw new BadRequestException('Formato de exportação não suportado');
     }
-    return this.productionService.exportCsv(id, user.restaurantId);
+    return this.productionService.exportCsv(
+      id,
+      user.restaurantId,
+      user.role !== UserRole.COOK,
+    );
   }
 
   @Post(':id/correct')

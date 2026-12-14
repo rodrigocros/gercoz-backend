@@ -65,13 +65,35 @@ describe('ProductionController — permissões e query', () => {
 
   it('exporta apenas csv', async () => {
     await expect(
-      controller.exportCsv('order-1', 'pdf', { restaurantId: 'rest-1' }),
+      controller.exportCsv('order-1', 'pdf', {
+        restaurantId: 'rest-1',
+        role: UserRole.ADMIN,
+      }),
     ).rejects.toThrow(BadRequestException);
 
     service.exportCsv.mockResolvedValue('Lote;LOTE-1;CLOSED');
     await expect(
-      controller.exportCsv('order-1', 'csv', { restaurantId: 'rest-1' }),
+      controller.exportCsv('order-1', 'csv', {
+        restaurantId: 'rest-1',
+        role: UserRole.ADMIN,
+      }),
     ).resolves.toContain('LOTE-1');
+  });
+
+  it('exporta sem desvios para COOK e com desvios para ADMIN', async () => {
+    service.exportCsv.mockResolvedValue('Lote;LOTE-1;CLOSED');
+
+    await controller.exportCsv('order-1', undefined, {
+      restaurantId: 'rest-1',
+      role: UserRole.COOK,
+    });
+    expect(service.exportCsv).toHaveBeenCalledWith('order-1', 'rest-1', false);
+
+    await controller.exportCsv('order-1', undefined, {
+      restaurantId: 'rest-1',
+      role: UserRole.ADMIN,
+    });
+    expect(service.exportCsv).toHaveBeenCalledWith('order-1', 'rest-1', true);
   });
 
   it('lista sem desvios para COOK', async () => {

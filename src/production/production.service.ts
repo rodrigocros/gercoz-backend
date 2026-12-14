@@ -147,8 +147,14 @@ export class ProductionService {
     return this.toDetail(order, includeDeviations);
   }
 
-  async exportCsv(id: string, restaurantId: string): Promise<string> {
-    return buildOrderCsv(await this.findOne(id, restaurantId));
+  async exportCsv(
+    id: string,
+    restaurantId: string,
+    includeDeviations = true,
+  ): Promise<string> {
+    return buildOrderCsv(
+      await this.findOne(id, restaurantId, includeDeviations),
+    );
   }
 
   async update(

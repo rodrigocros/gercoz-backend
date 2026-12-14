@@ -262,6 +262,19 @@ describe('ProductionService — criação e leitura', () => {
     );
   });
 
+  it('repassa includeDeviations para a exportação CSV', async () => {
+    mockPrisma.productionOrder.findFirst.mockResolvedValue(orderFixture());
+    const spy = jest.spyOn(service, 'findOne');
+
+    await service.exportCsv('order-1', 'rest-1');
+    expect(spy).toHaveBeenLastCalledWith('order-1', 'rest-1', true);
+
+    await service.exportCsv('order-1', 'rest-1', false);
+    expect(spy).toHaveBeenLastCalledWith('order-1', 'rest-1', false);
+
+    spy.mockRestore();
+  });
+
   it('inclui os desvios do lote para ADMIN/CHEF', async () => {
     mockPrisma.productionOrder.findFirst.mockResolvedValue({
       ...orderFixture(),
