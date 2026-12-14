@@ -7,9 +7,11 @@ import {
 import { DeviationStatus, Prisma } from '@prisma/client';
 import { PrismaService } from '../common/prisma.service';
 import { buildDeviationCode } from './deviations.code';
+import { CloseDeviationDto } from './dto/close-deviation.dto';
 import { CreateDeviationDto } from './dto/create-deviation.dto';
 import { DeviationTransitionDto } from './dto/deviation-transition.dto';
 import { ListDeviationsQuery } from './dto/list-deviations.dto';
+import { VerifyDeviationDto } from './dto/verify-deviation.dto';
 import {
   DeviationDetail,
   DeviationEventDetail,
@@ -144,6 +146,138 @@ export class DeviationsService {
           toStatus: plan.toStatus,
           userId,
           ...(plan.notes ? { notes: plan.notes } : {}),
+        },
+      });
+    });
+
+    return this.findOne(id, restaurantId);
+  }
+
+  async verify(
+    id: string,
+    dto: VerifyDeviationDto,
+    userId: string,
+    restaurantId: string,
+  ): Promise<DeviationDetail> {
+    await this.prisma.$transaction(async (tx) => {
+      const deviation = await tx.deviation.findFirst({
+        where: { id, restaurantId },
+      });
+      if (!deviation) throw new NotFoundException('Desvio não encontrado');
+
+      if (deviation.version !== dto.version) {
+        throw new ConflictException('Desvio alterado por outro usuário');
+      }
+
+      if (deviation.status !== DeviationStatus.IN_VERIFICATION) {
+        throw new ConflictException(
+          'Só é possível verificar um desvio em verificação',
+        );
+      }
+
+      const verificationMethod = this.requiredText(
+        dto.verificationMethod,
+        'Informe o método de verificação',
+      );
+      const verificationResult = this.requiredText(
+        dto.verificationResult,
+        'Informe o resultado da verificação',
+      );
+      const evidence = this.requiredText(dto.evidence, 'Informe a evidência');
+      const notes = this.trimOrNull(dto.notes);
+
+      const nextStatus = dto.verificationPassed
+        ? DeviationStatus.IN_VERIFICATION
+        : DeviationStatus.IN_TREATMENT;
+
+      await tx.deviation.update({
+        where: { id },
+        data: {
+          verificationMethod,
+          verificationResult,
+          evidence,
+          verificationPassed: dto.verificationPassed,
+          verifiedBy: userId,
+          verifiedAt: new Date(),
+          status: nextStatus,
+          version: { increment: 1 },
+        },
+      });
+
+      if (!dto.verificationPassed) {
+        await tx.deviationEvent.create({
+          data: {
+            deviationId: id,
+            fromStatus: DeviationStatus.IN_VERIFICATION,
+            toStatus: DeviationStatus.IN_TREATMENT,
+            userId,
+            ...(notes ? { notes } : {}),
+          },
+        });
+      }
+    });
+
+    return this.findOne(id, restaurantId);
+  }
+
+  async close(
+    id: string,
+    dto: CloseDeviationDto,
+    userId: string,
+    restaurantId: string,
+  ): Promise<DeviationDetail> {
+    await this.prisma.$transaction(async (tx) => {
+      const deviation = await tx.deviation.findFirst({
+        where: { id, restaurantId },
+      });
+      if (!deviation) throw new NotFoundException('Desvio não encontrado');
+
+      if (deviation.version !== dto.version) {
+        throw new ConflictException('Desvio alterado por outro usuário');
+      }
+
+      if (deviation.status !== DeviationStatus.IN_VERIFICATION) {
+        throw new ConflictException(
+          'Só é possível encerrar um desvio em verificação',
+        );
+      }
+
+      if (deviation.verificationPassed !== true) {
+        throw new ConflictException('Encerramento exige verificação aprovada');
+      }
+
+      if (
+        deviation.reopenedAt &&
+        (!deviation.verifiedAt || deviation.verifiedAt <= deviation.reopenedAt)
+      ) {
+        throw new ConflictException(
+          'Encerramento exige verificação após a reabertura',
+        );
+      }
+
+      const disposition =
+        dto.disposition !== undefined
+          ? this.trimOrNull(dto.disposition)
+          : undefined;
+      const notes = this.trimOrNull(dto.notes);
+
+      await tx.deviation.update({
+        where: { id },
+        data: {
+          status: DeviationStatus.CLOSED,
+          closedAt: new Date(),
+          ...(disposition !== undefined ? { disposition } : {}),
+          version: { increment: 1 },
+        },
+      });
+
+      await tx.deviationEvent.create({
+        data: {
+          deviationId: id,
+          fromStatus: DeviationStatus.IN_VERIFICATION,
+          toStatus: DeviationStatus.CLOSED,
+          userId,
+          ...(notes ? { notes } : {}),
         },
       });
     });

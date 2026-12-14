@@ -14,9 +14,11 @@ import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { DeviationsService } from './deviations.service';
+import { CloseDeviationDto } from './dto/close-deviation.dto';
 import { CreateDeviationDto } from './dto/create-deviation.dto';
 import { DeviationTransitionDto } from './dto/deviation-transition.dto';
 import { ListDeviationsQuery } from './dto/list-deviations.dto';
+import { VerifyDeviationDto } from './dto/verify-deviation.dto';
 
 @Controller('deviations')
 @UseGuards(RolesGuard)
@@ -57,5 +59,25 @@ export class DeviationsController {
     @CurrentUser() user: { userId: string; restaurantId: string },
   ) {
     return this.service.transition(id, dto, user.userId, user.restaurantId);
+  }
+
+  @Post(':id/verify')
+  @HttpCode(HttpStatus.OK)
+  verify(
+    @Param('id') id: string,
+    @Body() dto: VerifyDeviationDto,
+    @CurrentUser() user: { userId: string; restaurantId: string },
+  ) {
+    return this.service.verify(id, dto, user.userId, user.restaurantId);
+  }
+
+  @Post(':id/close')
+  @HttpCode(HttpStatus.OK)
+  close(
+    @Param('id') id: string,
+    @Body() dto: CloseDeviationDto,
+    @CurrentUser() user: { userId: string; restaurantId: string },
+  ) {
+    return this.service.close(id, dto, user.userId, user.restaurantId);
   }
 }
