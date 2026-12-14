@@ -181,9 +181,13 @@ Esperado: verde.
 
 ```bash
 npm run db:reset
+npx prisma db seed
 ```
 
-`prisma migrate reset --force` aplica as migrações e roda o seed configurado em `prisma.config.ts`. Confirme no log que o seed terminou e que o restaurante aparece como Portela.
+`prisma migrate reset --force` aplica as migrações; neste ambiente ele não
+executou o seed configurado em `prisma.config.ts`, então rode `npx prisma db
+seed` em seguida. Confirme no log que o seed terminou e que o restaurante
+aparece como Portela.
 
 - [ ] **Step 6: Commit**
 
@@ -601,6 +605,7 @@ git commit -m "docs(piloto): registro de achados do piloto"
 ```bash
 cd gercoz-backend
 npm run db:reset
+npx prisma db seed
 cd ../gercoz-frontend
 NEXT_PUBLIC_API_URL=https://gercoz-api.my-buh.com npm run build
 kill $(lsof -t -i:3002) 2>/dev/null || true
