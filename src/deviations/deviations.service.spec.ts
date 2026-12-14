@@ -1,4 +1,8 @@
-import { BadRequestException, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  NotFoundException,
+} from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { PrismaService } from '../common/prisma.service';
 import { DeviationsService } from './deviations.service';
@@ -78,7 +82,21 @@ describe('DeviationsService — criação e leitura', () => {
   it('cria desvio sem lote com evento null → OPEN', async () => {
     mockPrisma.deviation.findMany.mockResolvedValue([]);
     mockPrisma.deviation.create.mockResolvedValue({ id: 'dev-1' });
-    mockPrisma.deviation.findFirst.mockResolvedValue(baseDeviation);
+    mockPrisma.deviation.findFirst.mockResolvedValue({
+      ...baseDeviation,
+      events: [
+        {
+          id: 'evt-1',
+          deviationId: 'dev-1',
+          fromStatus: null,
+          toStatus: 'OPEN',
+          userId: 'user-1',
+          at: new Date('2026-12-14T10:00:00Z'),
+          notes: null,
+          user: { name: 'Carlos' },
+        },
+      ],
+    });
 
     const result = await service.create(createDto, 'user-1', 'rest-1');
 
@@ -107,7 +125,13 @@ describe('DeviationsService — criação e leitura', () => {
       },
     });
     expect(result.id).toBe('dev-1');
-    expect(result.events).toEqual([]);
+    expect(result.events).toHaveLength(1);
+    expect(result.events[0]).toMatchObject({
+      fromStatus: null,
+      toStatus: 'OPEN',
+      userId: 'user-1',
+      userName: 'Carlos',
+    });
   });
 
   it('recusa quantidade impactada sem unidade', async () => {
@@ -195,5 +219,65 @@ describe('DeviationsService — criação e leitura', () => {
     await expect(service.findOne('dev-1', 'rest-2')).rejects.toThrow(
       new NotFoundException('Desvio não encontrado'),
     );
+  });
+
+  it('esgota as 5 tentativas e conflita quando o código colide sempre', async () => {
+    mockPrisma.deviation.findMany.mockResolvedValue([
+      { code: 'DV-2026-0001' },
+    ]);
+    mockPrisma.deviation.create.mockRejectedValue({ code: 'P2002' });
+
+    await expect(service.create(createDto, 'user-1', 'rest-1')).rejects.toThrow(
+      new ConflictException('Não foi possível gerar o código do desvio'),
+    );
+
+    expect(mockPrisma.deviation.create).toHaveBeenCalledTimes(5);
+  });
+
+  it('mapeia nome do usuário e preserva a ordem dos eventos no detalhe', async () => {
+    mockPrisma.deviation.findFirst.mockResolvedValue({
+      ...baseDeviation,
+      events: [
+        {
+          id: 'evt-1',
+          deviationId: 'dev-1',
+          fromStatus: null,
+          toStatus: 'OPEN',
+          userId: 'user-1',
+          at: new Date('2026-12-14T10:00:00Z'),
+          notes: null,
+          user: { name: 'Carlos' },
+        },
+        {
+          id: 'evt-2',
+          deviationId: 'dev-1',
+          fromStatus: 'OPEN',
+          toStatus: 'CONTAINED',
+          userId: 'user-2',
+          at: new Date('2026-12-14T11:00:00Z'),
+          notes: 'contido',
+          user: { name: 'Beatriz' },
+        },
+      ],
+    });
+
+    const detail = await service.findOne('dev-1', 'rest-1');
+
+    expect(detail.events.map((event) => event.userName)).toEqual([
+      'Carlos',
+      'Beatriz',
+    ]);
+    expect(detail.events[0]).toMatchObject({
+      fromStatus: null,
+      toStatus: 'OPEN',
+      userId: 'user-1',
+      userName: 'Carlos',
+    });
+    expect(detail.events[1]).toMatchObject({
+      fromStatus: 'OPEN',
+      toStatus: 'CONTAINED',
+      userId: 'user-2',
+      userName: 'Beatriz',
+    });
   });
 });
