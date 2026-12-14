@@ -6,41 +6,7 @@ import { Test } from '@nestjs/testing';
 import { PrismaService } from '../common/prisma.service';
 import { DeviationsService } from './deviations.service';
 
-const baseDeviation = {
-  id: 'dev-1',
-  restaurantId: 'rest-1',
-  orderId: null,
-  code: 'DV-2026-0001',
-  openedAt: new Date('2026-12-14T10:00:00Z'),
-  originStep: null,
-  requirement: 'Temperatura da câmara',
-  severity: 'HIGH',
-  impactedQuantity: null,
-  impactedUnit: null,
-  description: 'Câmara acima de 8 °C',
-  containment: null,
-  cause: null,
-  correctiveAction: null,
-  disposition: null,
-  responsible: 'Ana',
-  dueAt: new Date('2026-12-20T18:00:00Z'),
-  status: 'OPEN',
-  verificationMethod: null,
-  verificationResult: null,
-  verificationPassed: null,
-  evidence: null,
-  verifiedBy: null,
-  verifiedAt: null,
-  closedAt: null,
-  reopenedAt: null,
-  newDueAt: null,
-  version: 1,
-  createdBy: 'user-1',
-  createdAt: new Date('2026-12-14T10:00:00Z'),
-  updatedAt: new Date('2026-12-14T10:00:00Z'),
-  order: null,
-  events: [],
-};
+import { baseDeviation } from './deviations.fixtures';
 
 const mockPrisma = {
   deviation: {
