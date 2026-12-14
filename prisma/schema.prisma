@@ -634,8 +634,8 @@ model Deviation {
   cause              String?
   correctiveAction   String?
   disposition        String?
-  responsible        String?
-  dueAt              DateTime?       @db.Timestamptz(3)
+  responsible        String
+  dueAt              DateTime        @db.Timestamptz(3)
   status             DeviationStatus @default(OPEN)
   verificationMethod String?
   verificationResult String?
