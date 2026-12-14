@@ -53,10 +53,13 @@ describe('Contrato numérico de Decimal (e2e)', () => {
     expect(loginBody.partialToken).toBeTruthy();
     expect(loginBody.empresas.length).toBeGreaterThan(0);
 
+    const portela = loginBody.empresas.find((empresa) => empresa.nome === 'Portela');
+    expect(portela).toBeDefined();
+
     const selectRes = await request(app.getHttpServer())
       .post('/auth/select-empresa')
       .set('Authorization', `Bearer ${loginBody.partialToken}`)
-      .send({ restaurantId: loginBody.empresas[0].id })
+      .send({ restaurantId: portela!.id })
       .expect(200);
 
     const selectBody = selectRes.body as SelectEmpresaResponse;

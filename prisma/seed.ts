@@ -373,7 +373,7 @@ async function main() {
   `);
 
   const restaurant1 = await prisma.restaurant.create({
-    data: { name: 'Restaurante Demo', slug: 'demo', phone: '(11) 99999-9999', address: 'Rua Demo, 123' },
+    data: { name: 'Portela', slug: 'demo', phone: '(11) 99999-9999', address: 'Rua Demo, 123' },
   });
   const restaurant2 = await prisma.restaurant.create({
     data: { name: 'Lanchonete Beta', slug: 'beta', phone: '(11) 88888-8888', address: 'Av. Beta, 456' },
