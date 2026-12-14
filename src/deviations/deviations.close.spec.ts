@@ -1,4 +1,8 @@
-import { ConflictException, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  NotFoundException,
+} from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { PrismaService } from '../common/prisma.service';
 import { DeviationsService } from './deviations.service';
@@ -211,6 +215,7 @@ describe('DeviationsService — verificação de eficácia e encerramento', () =
           status: 'CLOSED',
           disposition: 'Descartado',
           closedAt: expect.any(Date),
+          version: { increment: 1 },
         }),
       }),
     );
@@ -220,6 +225,69 @@ describe('DeviationsService — verificação de eficácia e encerramento', () =
         toStatus: 'CLOSED',
       }),
     });
+  });
+
+  it.each([
+    ['verifiedAt igual à reopenedAt', new Date('2026-12-16T10:00:00Z')],
+    ['verifiedAt nulo com reopenedAt', null],
+  ] as const)('encerrar com %s → 409', async (_label, verifiedAt) => {
+    mockPrisma.deviation.findFirst.mockResolvedValue({
+      ...baseDeviation,
+      status: 'IN_VERIFICATION',
+      verificationPassed: true,
+      reopenedAt: new Date('2026-12-16T10:00:00Z'),
+      verifiedAt,
+    });
+
+    await expect(
+      service.close('dev-1', { version: 1 }, 'user-1', 'rest-1'),
+    ).rejects.toThrow(
+      new ConflictException('Encerramento exige verificação após a reabertura'),
+    );
+    expect(mockPrisma.deviation.update).not.toHaveBeenCalled();
+  });
+
+  it('verificação reprovada com notas grava notas no evento', async () => {
+    mockFind(
+      { status: 'IN_VERIFICATION' },
+      { status: 'IN_TREATMENT', verificationPassed: false },
+    );
+
+    await service.verify(
+      'dev-1',
+      {
+        ...verifyDto,
+        verificationPassed: false,
+        notes: 'Ainda fora do limite',
+      },
+      'user-2',
+      'rest-1',
+    );
+
+    expect(mockPrisma.deviationEvent.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ notes: 'Ainda fora do limite' }),
+    });
+  });
+
+  it.each([
+    ['verificationMethod', 'Informe o método de verificação'],
+    ['verificationResult', 'Informe o resultado da verificação'],
+    ['evidence', 'Informe a evidência'],
+  ] as const)('verify com %s em branco → 400', async (field, message) => {
+    mockPrisma.deviation.findFirst.mockResolvedValue({
+      ...baseDeviation,
+      status: 'IN_VERIFICATION',
+    });
+
+    await expect(
+      service.verify(
+        'dev-1',
+        { ...verifyDto, [field]: '   ' },
+        'user-2',
+        'rest-1',
+      ),
+    ).rejects.toThrow(new BadRequestException(message));
+    expect(mockPrisma.deviation.update).not.toHaveBeenCalled();
   });
 
   it('versão divergente no verify e no close → 409', async () => {
