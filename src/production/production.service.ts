@@ -33,7 +33,14 @@ const ORDER_INCLUDE = {
   },
   controls: { orderBy: { measuredAt: 'asc' as const } },
   deviations: {
-    select: { id: true, code: true, status: true, severity: true, requirement: true, openedAt: true },
+    select: {
+      id: true,
+      code: true,
+      status: true,
+      severity: true,
+      requirement: true,
+      openedAt: true,
+    },
     orderBy: { openedAt: 'desc' as const },
   },
 };

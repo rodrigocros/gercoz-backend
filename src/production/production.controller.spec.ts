@@ -47,13 +47,19 @@ describe('ProductionController — permissões e query', () => {
 
   it('recusa status inválido na lista', async () => {
     await expect(
-      controller.findAll({ status: 'INVALIDO' }, { restaurantId: 'rest-1', role: UserRole.ADMIN }),
+      controller.findAll(
+        { status: 'INVALIDO' },
+        { restaurantId: 'rest-1', role: UserRole.ADMIN },
+      ),
     ).rejects.toThrow(BadRequestException);
   });
 
   it('recusa data inválida na lista', async () => {
     await expect(
-      controller.findAll({ from: 'nada' }, { restaurantId: 'rest-1', role: UserRole.ADMIN }),
+      controller.findAll(
+        { from: 'nada' },
+        { restaurantId: 'rest-1', role: UserRole.ADMIN },
+      ),
     ).rejects.toThrow(BadRequestException);
   });
 
@@ -70,7 +76,10 @@ describe('ProductionController — permissões e query', () => {
 
   it('lista sem desvios para COOK', async () => {
     service.findAll.mockResolvedValue([]);
-    await controller.findAll({}, { restaurantId: 'rest-1', role: UserRole.COOK });
+    await controller.findAll(
+      {},
+      { restaurantId: 'rest-1', role: UserRole.COOK },
+    );
     expect(service.findAll).toHaveBeenCalledWith(
       expect.anything(), 'rest-1', false,
     );
@@ -78,10 +87,16 @@ describe('ProductionController — permissões e query', () => {
 
   it('detalhe sem desvios para COOK e com desvios para CHEF', async () => {
     service.findOne.mockResolvedValue({});
-    await controller.findOne('order-1', { restaurantId: 'rest-1', role: UserRole.COOK });
+    await controller.findOne('order-1', {
+      restaurantId: 'rest-1',
+      role: UserRole.COOK,
+    });
     expect(service.findOne).toHaveBeenCalledWith('order-1', 'rest-1', false);
 
-    await controller.findOne('order-1', { restaurantId: 'rest-1', role: UserRole.CHEF });
+    await controller.findOne('order-1', {
+      restaurantId: 'rest-1',
+      role: UserRole.CHEF,
+    });
     expect(service.findOne).toHaveBeenCalledWith('order-1', 'rest-1', true);
   });
 });
