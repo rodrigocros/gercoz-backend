@@ -1,0 +1,199 @@
+import { BadRequestException, NotFoundException } from '@nestjs/common';
+import { Test } from '@nestjs/testing';
+import { PrismaService } from '../common/prisma.service';
+import { DeviationsService } from './deviations.service';
+
+const baseDeviation = {
+  id: 'dev-1',
+  restaurantId: 'rest-1',
+  orderId: null,
+  code: 'DV-2026-0001',
+  openedAt: new Date('2026-12-14T10:00:00Z'),
+  originStep: null,
+  requirement: 'Temperatura da câmara',
+  severity: 'HIGH',
+  impactedQuantity: null,
+  impactedUnit: null,
+  description: 'Câmara acima de 8 °C',
+  containment: null,
+  cause: null,
+  correctiveAction: null,
+  disposition: null,
+  responsible: 'Ana',
+  dueAt: new Date('2026-12-20T18:00:00Z'),
+  status: 'OPEN',
+  verificationMethod: null,
+  verificationResult: null,
+  verificationPassed: null,
+  evidence: null,
+  verifiedBy: null,
+  verifiedAt: null,
+  closedAt: null,
+  reopenedAt: null,
+  newDueAt: null,
+  version: 1,
+  createdBy: 'user-1',
+  createdAt: new Date('2026-12-14T10:00:00Z'),
+  updatedAt: new Date('2026-12-14T10:00:00Z'),
+  order: null,
+  events: [],
+};
+
+const mockPrisma = {
+  deviation: {
+    findMany: jest.fn(),
+    findFirst: jest.fn(),
+    create: jest.fn(),
+  },
+  deviationEvent: { create: jest.fn() },
+  productionOrder: { findFirst: jest.fn() },
+  $transaction: jest.fn((callback) => callback(mockPrisma)),
+};
+
+const createDto = {
+  requirement: 'Temperatura da câmara',
+  severity: 'HIGH' as const,
+  description: 'Câmara acima de 8 °C',
+  responsible: 'Ana',
+  dueAt: '2026-12-20T18:00:00.000Z',
+};
+
+describe('DeviationsService — criação e leitura', () => {
+  let service: DeviationsService;
+
+  beforeEach(async () => {
+    jest.resetAllMocks();
+    const module = await Test.createTestingModule({
+      providers: [
+        DeviationsService,
+        { provide: PrismaService, useValue: mockPrisma },
+      ],
+    }).compile();
+    service = module.get(DeviationsService);
+    mockPrisma.$transaction.mockImplementation((callback) =>
+      callback(mockPrisma),
+    );
+  });
+
+  it('cria desvio sem lote com evento null → OPEN', async () => {
+    mockPrisma.deviation.findMany.mockResolvedValue([]);
+    mockPrisma.deviation.create.mockResolvedValue({ id: 'dev-1' });
+    mockPrisma.deviation.findFirst.mockResolvedValue(baseDeviation);
+
+    const result = await service.create(createDto, 'user-1', 'rest-1');
+
+    expect(mockPrisma.deviation.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          code: 'DV-2026-0001',
+          status: 'OPEN',
+          createdBy: 'user-1',
+          restaurantId: 'rest-1',
+          orderId: null,
+        }),
+      }),
+    );
+    expect(mockPrisma.deviation.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ restaurantId: 'rest-1' }),
+      }),
+    );
+    expect(mockPrisma.deviationEvent.create).toHaveBeenCalledWith({
+      data: {
+        deviationId: 'dev-1',
+        fromStatus: null,
+        toStatus: 'OPEN',
+        userId: 'user-1',
+      },
+    });
+    expect(result.id).toBe('dev-1');
+    expect(result.events).toEqual([]);
+  });
+
+  it('recusa quantidade impactada sem unidade', async () => {
+    await expect(
+      service.create(
+        { ...createDto, impactedQuantity: 2.5 },
+        'user-1',
+        'rest-1',
+      ),
+    ).rejects.toThrow(new BadRequestException('Informe a unidade da quantidade impactada'));
+    expect(mockPrisma.deviation.create).not.toHaveBeenCalled();
+  });
+
+  it('recusa lote de outro restaurante', async () => {
+    mockPrisma.productionOrder.findFirst.mockResolvedValue(null);
+    await expect(
+      service.create({ ...createDto, orderId: 'order-x' }, 'user-1', 'rest-1'),
+    ).rejects.toThrow(new NotFoundException('Lote não encontrado'));
+  });
+
+  it('tenta outro código quando o create colide (P2002)', async () => {
+    mockPrisma.deviation.findMany
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([{ code: 'DV-2026-0001' }]);
+    mockPrisma.deviation.create
+      .mockRejectedValueOnce({ code: 'P2002' })
+      .mockResolvedValueOnce({ id: 'dev-2' });
+    mockPrisma.deviation.findFirst.mockResolvedValue({
+      ...baseDeviation,
+      id: 'dev-2',
+      code: 'DV-2026-0002',
+    });
+
+    await service.create(createDto, 'user-1', 'rest-1');
+
+    expect(mockPrisma.deviation.create).toHaveBeenCalledTimes(2);
+    expect(mockPrisma.deviation.create).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ code: 'DV-2026-0002' }),
+      }),
+    );
+  });
+
+  it('lista filtrando por estado, gravidade e lote', async () => {
+    mockPrisma.deviation.findMany.mockResolvedValue([
+      { ...baseDeviation, events: undefined },
+    ]);
+
+    await service.list(
+      { status: 'OPEN', severity: 'HIGH', orderId: 'order-1' },
+      'rest-1',
+    );
+
+    expect(mockPrisma.deviation.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          restaurantId: 'rest-1',
+          status: 'OPEN',
+          severity: 'HIGH',
+          orderId: 'order-1',
+        },
+        orderBy: { openedAt: 'desc' },
+      }),
+    );
+  });
+
+  it('devolve dueAt e newDueAt no resumo', async () => {
+    mockPrisma.deviation.findMany.mockResolvedValue([
+      {
+        ...baseDeviation,
+        dueAt: new Date('2026-12-20T18:00:00Z'),
+        newDueAt: new Date('2026-12-30T18:00:00Z'),
+        events: undefined,
+      },
+    ]);
+
+    const [summary] = await service.list({}, 'rest-1');
+
+    expect(summary.dueAt).toEqual(new Date('2026-12-20T18:00:00Z'));
+    expect(summary.newDueAt).toEqual(new Date('2026-12-30T18:00:00Z'));
+  });
+
+  it('detalhe de outro restaurante → 404', async () => {
+    mockPrisma.deviation.findFirst.mockResolvedValue(null);
+    await expect(service.findOne('dev-1', 'rest-2')).rejects.toThrow(
+      new NotFoundException('Desvio não encontrado'),
+    );
+  });
+});
