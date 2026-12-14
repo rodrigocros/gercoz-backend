@@ -64,6 +64,7 @@ const orderFixture = (overrides: Record<string, unknown> = {}) => ({
   sheetRevision: revisionFixture,
   consumptions: [],
   controls: [],
+  deviations: [],
   ...overrides,
 });
 
@@ -259,6 +260,29 @@ describe('ProductionService — criação e leitura', () => {
     await expect(service.exportCsv('order-1', 'rest-2')).rejects.toThrow(
       NotFoundException,
     );
+  });
+
+  it('inclui os desvios do lote para ADMIN/CHEF', async () => {
+    mockPrisma.productionOrder.findFirst.mockResolvedValue({
+      ...orderFixture(),
+      deviations: [{
+        id: 'dev-1', code: 'DV-2026-0001', status: 'OPEN', severity: 'HIGH',
+        requirement: 'Temperatura', openedAt: new Date('2026-12-14T10:00:00Z'),
+      }],
+    });
+    const result = await service.findOne('order-1', 'rest-1');
+    expect(result.deviations).toEqual([
+      expect.objectContaining({ id: 'dev-1', code: 'DV-2026-0001' }),
+    ]);
+  });
+
+  it('omite os desvios quando includeDeviations é false', async () => {
+    mockPrisma.productionOrder.findFirst.mockResolvedValue({
+      ...orderFixture(),
+      deviations: [],
+    });
+    const result = await service.findOne('order-1', 'rest-1', false);
+    expect(result).not.toHaveProperty('deviations');
   });
 });
 

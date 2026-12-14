@@ -32,6 +32,10 @@ const ORDER_INCLUDE = {
     },
   },
   controls: { orderBy: { measuredAt: 'asc' as const } },
+  deviations: {
+    select: { id: true, code: true, status: true, severity: true, requirement: true, openedAt: true },
+    orderBy: { openedAt: 'desc' as const },
+  },
 };
 
 type OrderWithRelations = Prisma.ProductionOrderGetPayload<{
@@ -111,6 +115,7 @@ export class ProductionService {
   async findAll(
     query: { status?: ProductionStatus; from?: Date; to?: Date },
     restaurantId: string,
+    includeDeviations = true,
   ): Promise<ProductionOrderDetail[]> {
     const orders = await this.prisma.productionOrder.findMany({
       where: {
@@ -123,16 +128,16 @@ export class ProductionService {
       orderBy: { createdAt: 'desc' },
       include: ORDER_INCLUDE,
     });
-    return orders.map((order) => this.toDetail(order));
+    return orders.map((order) => this.toDetail(order, includeDeviations));
   }
 
-  async findOne(id: string, restaurantId: string) {
+  async findOne(id: string, restaurantId: string, includeDeviations = true) {
     const order = await this.prisma.productionOrder.findFirst({
       where: { id, restaurantId },
       include: ORDER_INCLUDE,
     });
     if (!order) throw new NotFoundException('Lote não encontrado');
-    return this.toDetail(order);
+    return this.toDetail(order, includeDeviations);
   }
 
   async exportCsv(id: string, restaurantId: string): Promise<string> {
@@ -607,7 +612,10 @@ export class ProductionService {
     return this.toDetail(order);
   }
 
-  private toDetail(order: OrderWithRelations): ProductionOrderDetail {
+  private toDetail(
+    order: OrderWithRelations,
+    includeDeviations = true,
+  ): ProductionOrderDetail {
     const consumptions = order.consumptions.map((consumption) =>
       this.toConsumption(consumption),
     );
@@ -678,6 +686,7 @@ export class ProductionService {
       consumptions,
       controls: order.controls.map((control) => this.toControl(control)),
       summary,
+      ...(includeDeviations ? { deviations: order.deviations } : {}),
     };
   }
 

@@ -5,6 +5,7 @@ import {
   RevisionStatus,
   Unit,
 } from '@prisma/client';
+import type { DeviationStatus, Severity } from '@prisma/client';
 import { LotSummary } from './production.calculation';
 
 export interface ProductionOrderDetail {
@@ -53,6 +54,16 @@ export interface ProductionOrderDetail {
   consumptions: ProductionConsumptionDetail[];
   controls: ProductionControlDetail[];
   summary: LotSummary;
+  deviations?: ProductionOrderDeviation[];
+}
+
+export interface ProductionOrderDeviation {
+  id: string;
+  code: string;
+  status: DeviationStatus;
+  severity: Severity;
+  requirement: string;
+  openedAt: Date;
 }
 
 export interface ProductionConsumptionDetail {

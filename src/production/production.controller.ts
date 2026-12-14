@@ -36,7 +36,7 @@ export class ProductionController {
   @Roles(UserRole.ADMIN, UserRole.CHEF, UserRole.COOK)
   async findAll(
     @Query() query: { status?: string; from?: string; to?: string },
-    @CurrentUser() user: { restaurantId: string },
+    @CurrentUser() user: { restaurantId: string; role: UserRole },
   ) {
     return this.productionService.findAll(
       {
@@ -45,6 +45,7 @@ export class ProductionController {
         to: this.parseDate(query.to, 'to'),
       },
       user.restaurantId,
+      user.role !== UserRole.COOK,
     );
   }
 
@@ -62,9 +63,13 @@ export class ProductionController {
   @Roles(UserRole.ADMIN, UserRole.CHEF, UserRole.COOK)
   async findOne(
     @Param('id') id: string,
-    @CurrentUser() user: { restaurantId: string },
+    @CurrentUser() user: { restaurantId: string; role: UserRole },
   ) {
-    return this.productionService.findOne(id, user.restaurantId);
+    return this.productionService.findOne(
+      id,
+      user.restaurantId,
+      user.role !== UserRole.COOK,
+    );
   }
 
   @Patch(':id')
