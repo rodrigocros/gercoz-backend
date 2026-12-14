@@ -335,7 +335,26 @@ describe('TechnicalSheetsService', () => {
       expect(mockPrisma.technicalSheet.findFirst).toHaveBeenCalledWith({
         where: { id: 'sheet-1', restaurantId: 'rest-1' },
         include: {
-          revisions: { orderBy: { revisionNumber: 'desc' } },
+          revisions: {
+            orderBy: { revisionNumber: 'desc' },
+            include: {
+              items: {
+                orderBy: { sortOrder: 'asc' },
+                include: {
+                  ingredient: true,
+                  subrecipeRevision: {
+                    include: {
+                      sheet: { select: { id: true, code: true, name: true } },
+                    },
+                  },
+                  factor: true,
+                  fcoFactor: true,
+                },
+              },
+              steps: { orderBy: { sortOrder: 'asc' } },
+              allergens: true,
+            },
+          },
           product: true,
         },
       });

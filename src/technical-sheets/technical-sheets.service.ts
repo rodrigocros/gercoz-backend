@@ -151,7 +151,10 @@ export class TechnicalSheetsService {
     const sheet = await this.prisma.technicalSheet.findFirst({
       where: { id, restaurantId },
       include: {
-        revisions: { orderBy: { revisionNumber: 'desc' } },
+        revisions: {
+          orderBy: { revisionNumber: 'desc' },
+          include: this.revisionDetailInclude,
+        },
         product: true,
       },
     });
