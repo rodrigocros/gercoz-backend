@@ -50,7 +50,7 @@ tela for diferente, anote na tabela do final.
     **Processo**, **Rendimento**, **Custos** e **Histórico**.
 - [ ] Conferir a aba **Formulação**:
   - [ ] Insumo **Frango inteiro**, base **PC**, quantidade **3,6 kg**, **FC
-        1,10**, **FCo 0,72**.
+        1,1** (1,10), **FCo 0,72**.
 - [ ] Conferir a aba **Rendimento**:
   - [ ] Rendimento útil **3,6 kg**, porção padrão **150 g**, porções previstas
         **24**, política de sobra **Tudo em porções**.
@@ -87,7 +87,7 @@ tela for diferente, anote na tabela do final.
 - [ ] Clicar em **Calcular agregado** (insumo **Frango inteiro**, equipamento e
       ponto de pesagem iguais aos dos ensaios ou "Todos").
   - Esperado: **3 ensaios**, **Σ PB 16,5 kg**, **Σ PL 15 kg**, **Σ PC 10,8 kg**,
-        **FC 1,10**, **FCo 0,72**, **Rend. global 0,6545** (equivale a 65,45%).
+        **FC 1,1**, **FCo 0,72**, **Rend. global 0,6545** (equivale a 65,45%).
 - [ ] Opcional: clicar em **Criar fator medido** e depois em **Homologar** para
       deixar o fator medido como homologado.
 
@@ -219,6 +219,11 @@ Na seção **Resumo**, conferir:
       porção após o piloto`) e clicar em **Criar revisão**.
   - Esperado: abre o editor da revisão **2** em rascunho (a revisão 1 continua
     no **Histórico**).
+- [ ] Se aparecer no rodapé o aviso *"Há fator de FCo homologado para o item
+      1. Vá em "Formulação" e clique em "Usar fator herdado"."*, abrir a aba
+      **Formulação** e clicar em **Usar fator herdado** no campo **FCo 1**
+      (o botão **Salvar rascunho** fica desabilitado enquanto esse conflito
+      existir, porque o FCo 0,72 agora tem um fator homologado).
 - [ ] No editor, abrir a aba **Rendimento**, alterar **Porção padrão** para
       `140` g e clicar em **Salvar rascunho**.
 - [ ] Voltar a **Fichas Técnicas → PROT-001**, clicar em **Enviar para
@@ -344,6 +349,9 @@ Na seção **Resumo**, conferir:
       conferir que a ficha aparece legível na pré-visualização.
 - [ ] Conferir que os dois CSV abrem corretamente (Excel, Numbers ou Google
       Planilhas) com os valores do cenário.
+  - Observação: o CSV é exportado em formato bruto (ponto decimal e aderência
+    como fração): a ficha traz `Porcao;140;G` e a aderência do lote aparece como
+    `0.9166666666666666` (= 91,7%). Os valores conferem com o cenário.
 
 **Anotações do passo 8:**
 
