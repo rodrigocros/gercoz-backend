@@ -92,44 +92,61 @@ enum PurchaseSource {
   INVOICE
 }
 
-model Restaurant {
-  id           String   @id @default(cuid())
-  name         String
-  slug         String   @unique
-  phone        String?
-  address      String?
-  isActive     Boolean  @default(true)
-  createdAt    DateTime @default(now()) @db.Timestamptz(3)
-  updatedAt    DateTime @updatedAt @db.Timestamptz(3)
+enum DeviationStatus {
+  OPEN
+  CONTAINED
+  IN_TREATMENT
+  IN_VERIFICATION
+  CLOSED
+}
 
-  members        UserRestaurant[]
-  refreshTokens  RefreshToken[]
-  ingredients    Ingredient[]
-  categories   Category[]
-  products     Product[]
-  orders       Order[]
-  suppliers    Supplier[]
-  purchases    Purchase[]
-  technicalSheets TechnicalSheet[]
-  yieldFactors   YieldFactor[]
-  yieldTrials    YieldTrial[]
+enum Severity {
+  LOW
+  MEDIUM
+  HIGH
+  CRITICAL
+}
+
+model Restaurant {
+  id        String   @id @default(cuid())
+  name      String
+  slug      String   @unique
+  phone     String?
+  address   String?
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+
+  members          UserRestaurant[]
+  refreshTokens    RefreshToken[]
+  ingredients      Ingredient[]
+  categories       Category[]
+  products         Product[]
+  orders           Order[]
+  suppliers        Supplier[]
+  purchases        Purchase[]
+  technicalSheets  TechnicalSheet[]
+  yieldFactors     YieldFactor[]
+  yieldTrials      YieldTrial[]
   productionOrders ProductionOrder[]
+  deviations       Deviation[]
 }
 
 model User {
-  id            String   @id @default(cuid())
-  name          String
-  email         String   @unique
-  password      String
-  isActive      Boolean  @default(true)
-  createdAt     DateTime @default(now()) @db.Timestamptz(3)
-  updatedAt     DateTime @updatedAt @db.Timestamptz(3)
+  id        String   @id @default(cuid())
+  name      String
+  email     String   @unique
+  password  String
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
 
   restaurants            UserRestaurant[]
   refreshTokens          RefreshToken[]
   orders                 Order[]
   ingredientPriceHistory IngredientPriceHistory[]
   purchases              Purchase[]
+  deviationEvents        DeviationEvent[]
   revisionsCreated       TechnicalSheetRevision[] @relation("RevisionCreatedBy")
   revisionsApproved      TechnicalSheetRevision[] @relation("RevisionApprovedBy")
 }
@@ -140,9 +157,9 @@ model UserRestaurant {
   restaurantId String
   role         UserRole
 
-  user         User       @relation(fields: [userId], references: [id], onDelete: Cascade)
-  restaurant   Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
-  createdAt    DateTime   @default(now()) @db.Timestamptz(3)
+  user       User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  restaurant Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  createdAt  DateTime   @default(now()) @db.Timestamptz(3)
 
   @@unique([userId, restaurantId])
 }
@@ -155,8 +172,8 @@ model RefreshToken {
   expiresAt    DateTime @db.Timestamptz(3)
   createdAt    DateTime @default(now()) @db.Timestamptz(3)
 
-  user         User       @relation(fields: [userId], references: [id], onDelete: Cascade)
-  restaurant   Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  user       User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  restaurant Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
 }
 
 model Ingredient {
@@ -174,13 +191,13 @@ model Ingredient {
   createdAt    DateTime  @default(now()) @db.Timestamptz(3)
   updatedAt    DateTime  @updatedAt @db.Timestamptz(3)
 
-  restaurant   Restaurant             @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
-  supplier     Supplier?              @relation(fields: [supplierId], references: [id])
-  recipeItems  RecipeItem[]
-  priceHistory IngredientPriceHistory[]
-  purchases    Purchase[]
-  sheetItems   SheetItem[]
-  yieldFactors YieldFactor[]
+  restaurant             Restaurant               @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  supplier               Supplier?                @relation(fields: [supplierId], references: [id])
+  recipeItems            RecipeItem[]
+  priceHistory           IngredientPriceHistory[]
+  purchases              Purchase[]
+  sheetItems             SheetItem[]
+  yieldFactors           YieldFactor[]
   productionConsumptions ProductionConsumption[]
 
   @@unique([restaurantId, name])
@@ -200,11 +217,11 @@ model IngredientPriceHistory {
 }
 
 model Category {
-  id           String   @id @default(cuid())
+  id           String  @id @default(cuid())
   restaurantId String
   name         String
-  sortOrder    Int      @default(0)
-  isActive     Boolean  @default(true)
+  sortOrder    Int     @default(0)
+  isActive     Boolean @default(true)
 
   restaurant Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
   products   Product[]
@@ -224,10 +241,10 @@ model Product {
   createdAt       DateTime @default(now()) @db.Timestamptz(3)
   updatedAt       DateTime @updatedAt @db.Timestamptz(3)
 
-  restaurant  Restaurant  @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
-  category    Category?   @relation(fields: [categoryId], references: [id])
-  recipeItems RecipeItem[]
-  orderItems  OrderItem[]
+  restaurant     Restaurant      @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  category       Category?       @relation(fields: [categoryId], references: [id])
+  recipeItems    RecipeItem[]
+  orderItems     OrderItem[]
   technicalSheet TechnicalSheet?
 
   @@unique([restaurantId, name])
@@ -378,56 +395,56 @@ model TechnicalSheetRevision {
   createdAt       DateTime       @default(now()) @db.Timestamptz(3)
   updatedAt       DateTime       @updatedAt @db.Timestamptz(3)
 
-  sheet           TechnicalSheet @relation(fields: [sheetId], references: [id], onDelete: Cascade)
-  createdByUser   User           @relation("RevisionCreatedBy", fields: [createdBy], references: [id])
-  approvedByUser  User?          @relation("RevisionApprovedBy", fields: [approvedBy], references: [id])
-  items           SheetItem[]    @relation("Items")
-  subrecipeItems  SheetItem[]    @relation("SubrecipeItems")
-  steps           SheetStep[]
-  allergens       SheetAllergen[]
-  yieldTrials     YieldTrial[]
+  sheet            TechnicalSheet    @relation(fields: [sheetId], references: [id], onDelete: Cascade)
+  createdByUser    User              @relation("RevisionCreatedBy", fields: [createdBy], references: [id])
+  approvedByUser   User?             @relation("RevisionApprovedBy", fields: [approvedBy], references: [id])
+  items            SheetItem[]       @relation("Items")
+  subrecipeItems   SheetItem[]       @relation("SubrecipeItems")
+  steps            SheetStep[]
+  allergens        SheetAllergen[]
+  yieldTrials      YieldTrial[]
   productionOrders ProductionOrder[]
 
   @@unique([sheetId, revisionNumber])
 }
 
 model SheetItem {
-  id                  String         @id @default(cuid())
+  id                  String          @id @default(cuid())
   revisionId          String
-  sortOrder           Int            @default(0)
+  sortOrder           Int             @default(0)
   kind                SheetItemKind
   ingredientId        String?
   subrecipeRevisionId String?
   base                MeasurementBase
-  quantity            Decimal        @db.Decimal(12, 4)
+  quantity            Decimal         @db.Decimal(12, 4)
   unit                Unit
-  fc                  Decimal?       @db.Decimal(10, 6)
-  fco                 Decimal?       @db.Decimal(10, 6)
+  fc                  Decimal?        @db.Decimal(10, 6)
+  fco                 Decimal?        @db.Decimal(10, 6)
   factorId            String?
   fcoFactorId         String?
   factorSource        String?
   notes               String?
 
   revision          TechnicalSheetRevision  @relation("Items", fields: [revisionId], references: [id], onDelete: Cascade)
-  ingredient        Ingredient?            @relation(fields: [ingredientId], references: [id])
+  ingredient        Ingredient?             @relation(fields: [ingredientId], references: [id])
   subrecipeRevision TechnicalSheetRevision? @relation("SubrecipeItems", fields: [subrecipeRevisionId], references: [id])
-  factor            YieldFactor?           @relation("FactorOfItem", fields: [factorId], references: [id])
-  fcoFactor         YieldFactor?           @relation("FcoFactorOfItem", fields: [fcoFactorId], references: [id])
+  factor            YieldFactor?            @relation("FactorOfItem", fields: [factorId], references: [id])
+  fcoFactor         YieldFactor?            @relation("FcoFactorOfItem", fields: [fcoFactorId], references: [id])
 
   @@index([revisionId, sortOrder])
 }
 
 model SheetStep {
-  id            String  @id @default(cuid())
-  revisionId    String
-  sortOrder     Int     @default(0)
-  procedure     String
-  parameter     String?
-  controlPoint  String?
-  criterion     String?
-  responsible   String?
-  equipment     String?
-  notes         String?
+  id           String  @id @default(cuid())
+  revisionId   String
+  sortOrder    Int     @default(0)
+  procedure    String
+  parameter    String?
+  controlPoint String?
+  criterion    String?
+  responsible  String?
+  equipment    String?
+  notes        String?
 
   revision TechnicalSheetRevision @relation(fields: [revisionId], references: [id], onDelete: Cascade)
 
@@ -454,7 +471,7 @@ model AuditLog {
   action       String
   before       Json?
   after        Json?
-  at           DateTime @db.Timestamptz(3) @default(now())
+  at           DateTime @default(now()) @db.Timestamptz(3)
 
   @@index([restaurantId, entity, entityId, at])
 }
@@ -481,38 +498,38 @@ model YieldFactor {
   notes         String?
   createdAt     DateTime     @default(now()) @db.Timestamptz(3)
 
-  restaurant    Restaurant  @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
-  ingredient    Ingredient? @relation(fields: [ingredientId], references: [id])
+  restaurant    Restaurant   @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  ingredient    Ingredient?  @relation(fields: [ingredientId], references: [id])
   trials        YieldTrial[]
-  sheetItems    SheetItem[] @relation("FactorOfItem")
-  fcoSheetItems SheetItem[] @relation("FcoFactorOfItem")
+  sheetItems    SheetItem[]  @relation("FactorOfItem")
+  fcoSheetItems SheetItem[]  @relation("FcoFactorOfItem")
 
   @@index([restaurantId, ingredientId, method])
   @@index([restaurantId, status])
 }
 
 model YieldTrial {
-  id              String    @id @default(cuid())
+  id              String   @id @default(cuid())
   restaurantId    String
   sheetRevisionId String?
   ingredientId    String?
   factorId        String?
   lotCode         String?
-  performedAt     DateTime  @db.Timestamptz(3)
+  performedAt     DateTime @db.Timestamptz(3)
   operator        String?
   method          String?
   equipment       String?
   weighingPoint   String?
-  pb              Decimal   @db.Decimal(12, 4)
-  pl              Decimal   @db.Decimal(12, 4)
-  pc              Decimal   @db.Decimal(12, 4)
-  trimmings       Decimal?  @db.Decimal(12, 4)
-  broth           Decimal?  @db.Decimal(12, 4)
-  fc              Decimal?  @db.Decimal(10, 6)
-  fco             Decimal?  @db.Decimal(10, 6)
-  globalYield     Decimal?  @db.Decimal(10, 6)
+  pb              Decimal  @db.Decimal(12, 4)
+  pl              Decimal  @db.Decimal(12, 4)
+  pc              Decimal  @db.Decimal(12, 4)
+  trimmings       Decimal? @db.Decimal(12, 4)
+  broth           Decimal? @db.Decimal(12, 4)
+  fc              Decimal? @db.Decimal(10, 6)
+  fco             Decimal? @db.Decimal(10, 6)
+  globalYield     Decimal? @db.Decimal(10, 6)
   notes           String?
-  createdAt       DateTime  @default(now()) @db.Timestamptz(3)
+  createdAt       DateTime @default(now()) @db.Timestamptz(3)
 
   restaurant    Restaurant              @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
   sheetRevision TechnicalSheetRevision? @relation(fields: [sheetRevisionId], references: [id])
@@ -554,24 +571,25 @@ model ProductionOrder {
   updatedAt           DateTime         @updatedAt @db.Timestamptz(3)
 
   restaurant    Restaurant              @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
-  sheetRevision TechnicalSheetRevision @relation(fields: [sheetRevisionId], references: [id])
+  sheetRevision TechnicalSheetRevision  @relation(fields: [sheetRevisionId], references: [id])
   consumptions  ProductionConsumption[]
   controls      ProductionControl[]
+  deviations    Deviation[]
 
   @@unique([restaurantId, code])
   @@index([restaurantId, status, startAt])
 }
 
 model ProductionConsumption {
-  id             String   @id @default(cuid())
+  id             String    @id @default(cuid())
   orderId        String
   ingredientId   String
   sourceLot      String?
-  quantity       Decimal  @db.Decimal(12, 4)
+  quantity       Decimal   @db.Decimal(12, 4)
   unit           Unit
-  unitPrice      Decimal? @db.Decimal(12, 4)
+  unitPrice      Decimal?  @db.Decimal(12, 4)
   priceValidFrom DateTime? @db.Timestamptz(3)
-  priceMissing   Boolean  @default(false)
+  priceMissing   Boolean   @default(false)
   notes          String?
 
   order      ProductionOrder @relation(fields: [orderId], references: [id], onDelete: Cascade)
@@ -598,4 +616,60 @@ model ProductionControl {
   order ProductionOrder @relation(fields: [orderId], references: [id], onDelete: Cascade)
 
   @@index([orderId, measuredAt])
+}
+
+model Deviation {
+  id                 String          @id @default(cuid())
+  restaurantId       String
+  orderId            String?
+  code               String
+  openedAt           DateTime        @db.Timestamptz(3)
+  originStep         String?
+  requirement        String
+  severity           Severity
+  impactedQuantity   Decimal?        @db.Decimal(12, 4)
+  impactedUnit       String?
+  description        String
+  containment        String?
+  cause              String?
+  correctiveAction   String?
+  disposition        String?
+  responsible        String?
+  dueAt              DateTime?       @db.Timestamptz(3)
+  status             DeviationStatus @default(OPEN)
+  verificationMethod String?
+  verificationResult String?
+  verificationPassed Boolean?
+  evidence           String?
+  verifiedBy         String?
+  verifiedAt         DateTime?       @db.Timestamptz(3)
+  closedAt           DateTime?       @db.Timestamptz(3)
+  reopenedAt         DateTime?       @db.Timestamptz(3)
+  newDueAt           DateTime?       @db.Timestamptz(3)
+  version            Int             @default(1)
+  createdBy          String
+  createdAt          DateTime        @default(now()) @db.Timestamptz(3)
+  updatedAt          DateTime        @updatedAt @db.Timestamptz(3)
+
+  restaurant Restaurant       @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  order      ProductionOrder? @relation(fields: [orderId], references: [id])
+  events     DeviationEvent[]
+
+  @@unique([restaurantId, code])
+  @@index([restaurantId, status, openedAt])
+}
+
+model DeviationEvent {
+  id          String           @id @default(cuid())
+  deviationId String
+  fromStatus  DeviationStatus?
+  toStatus    DeviationStatus
+  userId      String
+  at          DateTime         @default(now()) @db.Timestamptz(3)
+  notes       String?
+
+  deviation Deviation @relation(fields: [deviationId], references: [id], onDelete: Cascade)
+  user      User      @relation(fields: [userId], references: [id])
+
+  @@index([deviationId, at])
 }
