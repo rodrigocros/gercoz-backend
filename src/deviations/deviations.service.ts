@@ -8,6 +8,7 @@ import { DeviationStatus, Prisma } from '@prisma/client';
 import { PrismaService } from '../common/prisma.service';
 import { buildDeviationCode } from './deviations.code';
 import { CreateDeviationDto } from './dto/create-deviation.dto';
+import { DeviationTransitionDto } from './dto/deviation-transition.dto';
 import { ListDeviationsQuery } from './dto/list-deviations.dto';
 import {
   DeviationDetail,
@@ -109,6 +110,47 @@ export class DeviationsService {
     return this.toDetail(deviation);
   }
 
+  async transition(
+    id: string,
+    dto: DeviationTransitionDto,
+    userId: string,
+    restaurantId: string,
+  ): Promise<DeviationDetail> {
+    await this.prisma.$transaction(async (tx) => {
+      const deviation = await tx.deviation.findFirst({
+        where: { id, restaurantId },
+      });
+      if (!deviation) throw new NotFoundException('Desvio não encontrado');
+
+      if (deviation.version !== dto.version) {
+        throw new ConflictException('Desvio alterado por outro usuário');
+      }
+
+      const plan = this.transitionPlan(dto, deviation.status);
+
+      await tx.deviation.update({
+        where: { id },
+        data: {
+          ...plan.data,
+          status: plan.toStatus,
+          version: { increment: 1 },
+        },
+      });
+
+      await tx.deviationEvent.create({
+        data: {
+          deviationId: id,
+          fromStatus: deviation.status,
+          toStatus: plan.toStatus,
+          userId,
+          ...(plan.notes ? { notes: plan.notes } : {}),
+        },
+      });
+    });
+
+    return this.findOne(id, restaurantId);
+  }
+
   private async createWithRetry(input: {
     dto: CreateDeviationDto;
     userId: string;
@@ -192,6 +234,93 @@ export class DeviationsService {
       error !== null &&
       (error as { code?: unknown }).code === 'P2002'
     );
+  }
+
+  private transitionPlan(
+    dto: DeviationTransitionDto,
+    status: DeviationStatus,
+  ): {
+    toStatus: DeviationStatus;
+    data: Prisma.DeviationUpdateInput;
+    notes: string | null;
+  } {
+    switch (dto.action) {
+      case 'contain':
+        if (status !== DeviationStatus.OPEN) {
+          throw new ConflictException('Só é possível conter um desvio aberto');
+        }
+        return {
+          toStatus: DeviationStatus.CONTAINED,
+          data: {
+            containment: this.requiredText(dto.containment, 'Informe a contenção'),
+          },
+          notes: this.trimOrNull(dto.notes),
+        };
+
+      case 'treat':
+        if (
+          status !== DeviationStatus.CONTAINED &&
+          status !== DeviationStatus.IN_TREATMENT
+        ) {
+          throw new ConflictException(
+            'Só é possível tratar um desvio contido ou em tratamento',
+          );
+        }
+        return {
+          toStatus: DeviationStatus.IN_TREATMENT,
+          data: {
+            cause: this.requiredText(dto.cause, 'Informe a causa'),
+            correctiveAction: this.requiredText(
+              dto.correctiveAction,
+              'Informe a ação corretiva',
+            ),
+            ...(dto.disposition !== undefined
+              ? { disposition: this.trimOrNull(dto.disposition) }
+              : {}),
+          },
+          notes: this.trimOrNull(dto.notes),
+        };
+
+      case 'verify':
+        if (status !== DeviationStatus.IN_TREATMENT) {
+          throw new ConflictException(
+            'Só é possível enviar para verificação um desvio em tratamento',
+          );
+        }
+        return {
+          toStatus: DeviationStatus.IN_VERIFICATION,
+          data: {},
+          notes: this.trimOrNull(dto.notes),
+        };
+
+      case 'reopen':
+        if (status !== DeviationStatus.CLOSED) {
+          throw new ConflictException(
+            'Só é possível reabrir um desvio encerrado',
+          );
+        }
+        return {
+          toStatus: DeviationStatus.IN_TREATMENT,
+          data: {
+            reopenedAt: new Date(),
+            newDueAt: new Date(this.requiredNewDueAt(dto.newDueAt)),
+          },
+          notes: this.requiredText(
+            dto.notes,
+            'Informe a justificativa da reabertura',
+          ),
+        };
+    }
+  }
+
+  private requiredNewDueAt(value?: string): string {
+    const trimmed = value?.trim();
+    if (!trimmed) throw new BadRequestException('Informe um novo prazo');
+    const date = new Date(trimmed);
+    if (Number.isNaN(date.getTime()) || date.getTime() <= Date.now()) {
+      throw new BadRequestException('Informe um novo prazo futuro');
+    }
+    return trimmed;
   }
 
   private toSummary(deviation: DeviationSummaryRow): DeviationSummary {

@@ -15,6 +15,7 @@ import { Roles } from '../auth/decorators/roles.decorator';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { DeviationsService } from './deviations.service';
 import { CreateDeviationDto } from './dto/create-deviation.dto';
+import { DeviationTransitionDto } from './dto/deviation-transition.dto';
 import { ListDeviationsQuery } from './dto/list-deviations.dto';
 
 @Controller('deviations')
@@ -46,5 +47,15 @@ export class DeviationsController {
     @CurrentUser() user: { restaurantId: string },
   ) {
     return this.service.findOne(id, user.restaurantId);
+  }
+
+  @Post(':id/transition')
+  @HttpCode(HttpStatus.OK)
+  transition(
+    @Param('id') id: string,
+    @Body() dto: DeviationTransitionDto,
+    @CurrentUser() user: { userId: string; restaurantId: string },
+  ) {
+    return this.service.transition(id, dto, user.userId, user.restaurantId);
   }
 }
