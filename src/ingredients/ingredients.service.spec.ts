@@ -3,7 +3,7 @@ import { IngredientsService } from './ingredients.service';
 import { PrismaService } from '../common/prisma.service';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
-import { Prisma, Unit } from '@prisma/client';
+import { Unit } from '@prisma/client';
 
 const existingIngredient = {
   id: 'ing-1', restaurantId: 'rest-1', name: 'Flour',
@@ -168,105 +168,73 @@ describe('IngredientsService', () => {
   });
 
   describe('create', () => {
-    it('should include restaurantId from caller in prisma create', async () => {
-      mockPrisma.ingredient.create.mockResolvedValue({ ...existingIngredient });
-      await service.create(
-        { name: 'Flour', unit: Unit.KG, costPrice: 2.5 },
-        'user-1',
-        'rest-1',
-      );
-      expect(mockPrisma.ingredient.create).toHaveBeenCalledWith({
-        data: expect.objectContaining({ restaurantId: 'rest-1' }),
-      });
-    });
-
-    it('valida fornecedor do restaurante ao criar com supplierId', async () => {
-      mockPrisma.supplier.findFirst.mockResolvedValue({ id: 'sup-1', restaurantId: 'rest-1', name: 'Distribuidora ABC' });
-      mockPrisma.ingredient.create.mockResolvedValue({ ...existingIngredient, supplierId: 'sup-1' });
-      await service.create(
-        { name: 'Flour', unit: Unit.KG, costPrice: 2.5, supplierId: 'sup-1' },
-        'user-1',
-        'rest-1',
-      );
-      expect(mockPrisma.supplier.findFirst).toHaveBeenCalledWith({
-        where: { id: 'sup-1', restaurantId: 'rest-1' },
-      });
-      expect(mockPrisma.ingredient.create).toHaveBeenCalled();
-    });
-
-    it('lança NotFoundException ao criar com supplierId de outro restaurante', async () => {
-      mockPrisma.supplier.findFirst.mockResolvedValue(null);
-      await expect(
-        service.create(
-          { name: 'Flour', unit: Unit.KG, costPrice: 2.5, supplierId: 'sup-1' },
-          'user-1',
-          'rest-1',
-        ),
-      ).rejects.toThrow(NotFoundException);
-      expect(mockPrisma.ingredient.create).not.toHaveBeenCalled();
-    });
-
-    it('normaliza supplierId vazio para null sem validar fornecedor', async () => {
-      mockPrisma.ingredient.create.mockResolvedValue({ ...existingIngredient });
-      await service.create(
-        { name: 'Flour', unit: Unit.KG, costPrice: 2.5, supplierId: '' },
-        'user-1',
-        'rest-1',
-      );
-      expect(mockPrisma.supplier.findFirst).not.toHaveBeenCalled();
-      expect(mockPrisma.ingredient.create).toHaveBeenCalledWith({
-        data: expect.objectContaining({ supplierId: null, restaurantId: 'rest-1' }),
-      });
-    });
-
-    it('cria insumo sem custo e sem fornecedor definindo costPrice 0', async () => {
+    it('cria insumo com restaurantId, custo inicial 0 e sem fornecedor', async () => {
       mockPrisma.ingredient.create.mockResolvedValue({ ...existingIngredient, costPrice: 0 });
       await service.create(
-        { name: 'Flour', unit: Unit.KG },
+        { name: 'Flour', unit: Unit.KG, stock: 10, minStock: 2 },
         'user-1',
         'rest-1',
       );
       expect(mockPrisma.ingredient.create).toHaveBeenCalledWith({
         data: expect.objectContaining({
+          name: 'Flour',
+          unit: Unit.KG,
+          stock: 10,
+          minStock: 2,
           costPrice: 0,
           supplierId: null,
           restaurantId: 'rest-1',
         }),
       });
+      expect(mockPrisma.supplier.findFirst).not.toHaveBeenCalled();
+    });
+
+    it('ignora costPrice e supplierId mesmo se enviados na criação', async () => {
+      mockPrisma.ingredient.create.mockResolvedValue({ ...existingIngredient, costPrice: 0 });
+      await service.create(
+        { name: 'Flour', unit: Unit.KG, costPrice: 99, supplierId: 'sup-1' } as any,
+        'user-1',
+        'rest-1',
+      );
+      expect(mockPrisma.supplier.findFirst).not.toHaveBeenCalled();
+      expect(mockPrisma.ingredient.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({ costPrice: 0, supplierId: null }),
+      });
     });
   });
 
   describe('update', () => {
-    it('should emit ingredient.price_updated when costPrice changes', async () => {
+    it('atualiza apenas os campos cadastrais do insumo', async () => {
       mockPrisma.ingredient.findFirst.mockResolvedValue(existingIngredient);
-      mockPrisma.ingredient.update.mockResolvedValue({ ...existingIngredient, costPrice: 3.5 });
-      mockPrisma.ingredientPriceHistory.create.mockResolvedValue({});
-      await service.update('ing-1', { costPrice: 3.5 }, 'user-1', 'rest-1');
-      expect(mockEventEmitter.emit).toHaveBeenCalledWith('ingredient.price_updated', { ingredientId: 'ing-1', newCostPrice: 3.5 });
-    });
-
-    it('should create IngredientPriceHistory when costPrice changes', async () => {
-      mockPrisma.ingredient.findFirst.mockResolvedValue(existingIngredient);
-      mockPrisma.ingredient.update.mockResolvedValue({ ...existingIngredient, costPrice: 4.0 });
-      mockPrisma.ingredientPriceHistory.create.mockResolvedValue({});
-      await service.update('ing-1', { costPrice: 4.0 }, 'user-1', 'rest-1');
-      expect(mockPrisma.ingredientPriceHistory.create).toHaveBeenCalledWith({
-        data: { ingredientId: 'ing-1', price: 4.0, changedBy: 'user-1', supplierId: null },
+      mockPrisma.ingredient.update.mockResolvedValue({ ...existingIngredient, name: 'Wheat Flour' });
+      await service.update(
+        'ing-1',
+        { name: 'Wheat Flour', stock: 12, minStock: 3 },
+        'user-1',
+        'rest-1',
+      );
+      expect(mockPrisma.ingredient.update).toHaveBeenCalledWith({
+        where: { id: 'ing-1' },
+        data: { name: 'Wheat Flour', stock: 12, minStock: 3 },
       });
-    });
-
-    it('should NOT emit event when costPrice is unchanged', async () => {
-      mockPrisma.ingredient.findFirst.mockResolvedValue(existingIngredient);
-      mockPrisma.ingredient.update.mockResolvedValue(existingIngredient);
-      await service.update('ing-1', { name: 'Wheat Flour' }, 'user-1', 'rest-1');
-      expect(mockEventEmitter.emit).not.toHaveBeenCalled();
       expect(mockPrisma.ingredientPriceHistory.create).not.toHaveBeenCalled();
+      expect(mockEventEmitter.emit).not.toHaveBeenCalled();
     });
 
-    it('não grava histórico quando costPrice Decimal é igual ao DTO numérico', async () => {
-      mockPrisma.ingredient.findFirst.mockResolvedValue({ ...existingIngredient, costPrice: new Prisma.Decimal('2.5') });
-      mockPrisma.ingredient.update.mockResolvedValue({ ...existingIngredient, costPrice: 2.5 });
-      await service.update('ing-1', { costPrice: 2.5 }, 'user-1', 'rest-1');
+    it('ignora costPrice e supplierId no update manual do insumo', async () => {
+      mockPrisma.ingredient.findFirst.mockResolvedValue(existingIngredient);
+      mockPrisma.ingredient.update.mockResolvedValue({ ...existingIngredient, name: 'Wheat Flour' });
+      await service.update(
+        'ing-1',
+        { name: 'Wheat Flour', costPrice: 4.0, supplierId: 'sup-1' } as any,
+        'user-1',
+        'rest-1',
+      );
+      expect(mockPrisma.supplier.findFirst).not.toHaveBeenCalled();
+      expect(mockPrisma.ingredient.update).toHaveBeenCalledWith({
+        where: { id: 'ing-1' },
+        data: { name: 'Wheat Flour' },
+      });
       expect(mockPrisma.ingredientPriceHistory.create).not.toHaveBeenCalled();
       expect(mockEventEmitter.emit).not.toHaveBeenCalled();
     });
@@ -291,42 +259,6 @@ describe('IngredientsService', () => {
       expect(mockPrisma.ingredient.update).toHaveBeenCalled();
       expect(mockPrisma.purchase.count).toHaveBeenCalledWith({
         where: { ingredientId: 'ing-1', restaurantId: 'rest-1' },
-      });
-    });
-
-    it('grava supplierId no histórico ao mudar só o fornecedor, sem emitir evento de preço', async () => {
-      mockPrisma.ingredient.findFirst.mockResolvedValue(existingIngredient);
-      mockPrisma.supplier.findFirst.mockResolvedValue({ id: 'sup-1', restaurantId: 'rest-1', name: 'Distribuidora ABC' });
-      mockPrisma.ingredient.update.mockResolvedValue({ ...existingIngredient, supplierId: 'sup-1' });
-      mockPrisma.ingredientPriceHistory.create.mockResolvedValue({});
-      await service.update('ing-1', { supplierId: 'sup-1' }, 'user-1', 'rest-1');
-      expect(mockPrisma.ingredientPriceHistory.create).toHaveBeenCalledWith({
-        data: { ingredientId: 'ing-1', price: 2.5, changedBy: 'user-1', supplierId: 'sup-1' },
-      });
-      expect(mockEventEmitter.emit).not.toHaveBeenCalled();
-    });
-
-    it('lança NotFoundException ao atualizar com supplierId de outro restaurante', async () => {
-      mockPrisma.ingredient.findFirst.mockResolvedValue(existingIngredient);
-      mockPrisma.supplier.findFirst.mockResolvedValue(null);
-      await expect(
-        service.update('ing-1', { supplierId: 'sup-x' }, 'user-1', 'rest-1'),
-      ).rejects.toThrow(NotFoundException);
-      expect(mockPrisma.ingredient.update).not.toHaveBeenCalled();
-    });
-
-    it('limpa vínculo com supplierId vazio sem retornar 404', async () => {
-      mockPrisma.ingredient.findFirst.mockResolvedValue({ ...existingIngredient, supplierId: 'sup-1' });
-      mockPrisma.ingredient.update.mockResolvedValue({ ...existingIngredient, supplierId: null });
-      mockPrisma.ingredientPriceHistory.create.mockResolvedValue({});
-      await service.update('ing-1', { supplierId: '' }, 'user-1', 'rest-1');
-      expect(mockPrisma.supplier.findFirst).not.toHaveBeenCalled();
-      expect(mockPrisma.ingredient.update).toHaveBeenCalledWith({
-        where: { id: 'ing-1' },
-        data: expect.objectContaining({ supplierId: null }),
-      });
-      expect(mockPrisma.ingredientPriceHistory.create).toHaveBeenCalledWith({
-        data: expect.objectContaining({ supplierId: null }),
       });
     });
   });

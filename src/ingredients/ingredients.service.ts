@@ -53,33 +53,24 @@ export class IngredientsService {
   }
 
   async create(dto: CreateIngredientDto, _userId: string, restaurantId: string) {
-    const supplierId = dto.supplierId?.trim() || null;
-
-    if (supplierId) {
-      const supplier = await this.prisma.supplier.findFirst({
-        where: { id: supplierId, restaurantId },
-      });
-      if (!supplier) throw new NotFoundException('Fornecedor não encontrado');
-    }
-
     return this.prisma.ingredient.create({
-      data: { ...dto, costPrice: dto.costPrice ?? 0, supplierId, restaurantId },
+      data: {
+        name: dto.name,
+        description: dto.description,
+        unit: dto.unit,
+        costPrice: 0,
+        supplierId: null,
+        stock: dto.stock ?? 0,
+        minStock: dto.minStock ?? 0,
+        isActive: dto.isActive ?? true,
+        restaurantId,
+      },
     });
   }
 
-  async update(id: string, dto: UpdateIngredientDto, userId: string, restaurantId: string) {
+  async update(id: string, dto: UpdateIngredientDto, _userId: string, restaurantId: string) {
     const existing = await this.prisma.ingredient.findFirst({ where: { id, restaurantId } });
     if (!existing) throw new NotFoundException(`Ingredient ${id} not found`);
-
-    const supplierId =
-      'supplierId' in dto ? (dto.supplierId?.trim() || null) : existing.supplierId;
-
-    if ('supplierId' in dto && supplierId) {
-      const supplier = await this.prisma.supplier.findFirst({
-        where: { id: supplierId, restaurantId },
-      });
-      if (!supplier) throw new NotFoundException('Fornecedor não encontrado');
-    }
 
     if (dto.unit && dto.unit !== existing.unit) {
       const purchases = await this.prisma.purchase.count({
@@ -90,37 +81,17 @@ export class IngredientsService {
       }
     }
 
-    const dtoAny = dto as any;
-    const priceChanged =
-      dtoAny.costPrice !== undefined &&
-      Number(dtoAny.costPrice) !== Number(existing.costPrice);
-    const supplierChanged =
-      'supplierId' in dto && supplierId !== existing.supplierId;
-
-    const updated = await this.prisma.ingredient.update({
+    return this.prisma.ingredient.update({
       where: { id },
-      data: { ...dtoAny, supplierId },
+      data: {
+        ...(dto.name !== undefined ? { name: dto.name } : {}),
+        ...(dto.description !== undefined ? { description: dto.description } : {}),
+        ...(dto.unit !== undefined ? { unit: dto.unit } : {}),
+        ...(dto.stock !== undefined ? { stock: dto.stock } : {}),
+        ...(dto.minStock !== undefined ? { minStock: dto.minStock } : {}),
+        ...(dto.isActive !== undefined ? { isActive: dto.isActive } : {}),
+      },
     });
-
-    if (priceChanged || supplierChanged) {
-      await this.prisma.ingredientPriceHistory.create({
-        data: {
-          ingredientId: id,
-          price: dtoAny.costPrice ?? existing.costPrice,
-          changedBy: userId,
-          supplierId: supplierId ?? null,
-        },
-      });
-
-      if (priceChanged) {
-        this.eventEmitter.emit('ingredient.price_updated', {
-          ingredientId: id,
-          newCostPrice: dtoAny.costPrice,
-        });
-      }
-    }
-
-    return updated;
   }
 
   async createPurchase(
