@@ -416,7 +416,7 @@ async function main() {
     data: { userId: cashier.id, restaurantId: restaurant1.id, role: UserRole.CASHIER },
   });
   await prisma.userRestaurant.create({
-    data: { userId: chef.id, restaurantId: restaurant1.id, role: UserRole.CHEF },
+    data: { userId: chef.id, restaurantId: restaurant1.id, role: UserRole.ADMIN },
   });
 
   console.log('Memberships: admin→4 restaurants, cashier→1 restaurant, chef→1 restaurant');
@@ -489,7 +489,7 @@ async function main() {
   console.log('');
   console.log('Login credentials:');
   console.log('  Admin (4 empresas): admin@demo.com   / admin123');
-  console.log('  Chef  (1 empresa):  chef@demo.com    / chef123');
+  console.log('  Chef  (ADMIN, 1 empresa): chef@demo.com / chef123');
   console.log('  Caixa (1 empresa):  caixa@demo.com   / cashier123');
   console.log('  Cook  (sem acesso): cozinha@demo.com / cook123');
 }
