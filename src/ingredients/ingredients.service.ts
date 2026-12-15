@@ -4,7 +4,7 @@ import { EventEmitter2 } from '@nestjs/event-emitter';
 import { CreateIngredientDto } from './dto/create-ingredient.dto';
 import { UpdateIngredientDto } from './dto/update-ingredient.dto';
 import { CreatePurchaseDto } from './dto/create-purchase.dto';
-import { PurchaseSource } from '@prisma/client';
+import { Prisma, PurchaseSource } from '@prisma/client';
 
 @Injectable()
 export class IngredientsService {
@@ -63,7 +63,7 @@ export class IngredientsService {
     }
 
     return this.prisma.ingredient.create({
-      data: { ...dto, supplierId, restaurantId },
+      data: { ...dto, costPrice: dto.costPrice ?? 0, supplierId, restaurantId },
     });
   }
 
@@ -146,7 +146,12 @@ export class IngredientsService {
     const unitPrice = dto.totalValue / dto.quantity;
     const purchasedAt = dto.purchasedAt ? new Date(dto.purchasedAt) : new Date();
 
-    return this.prisma.$transaction(async (tx) => {
+    const result = await this.prisma.$transaction(async (tx) => {
+      const latest = await tx.purchase.findFirst({
+        where: { ingredientId, restaurantId },
+        orderBy: { purchasedAt: 'desc' },
+      });
+
       const purchase = await tx.purchase.create({
         data: {
           restaurantId,
@@ -164,13 +169,51 @@ export class IngredientsService {
         include: { supplier: true },
       });
 
+      const isMostRecent =
+        !latest || purchasedAt.getTime() >= new Date(latest.purchasedAt).getTime();
+      const priceChanged =
+        isMostRecent && Number(ingredient.costPrice) !== unitPrice;
+      const supplierChanged =
+        isMostRecent && (ingredient.supplierId ?? null) !== dto.supplierId;
+
+      const updateData: {
+        stock: { increment: number };
+        costPrice?: number;
+        supplierId?: string;
+      } = { stock: { increment: dto.quantity } };
+
+      if (isMostRecent) {
+        updateData.costPrice = unitPrice;
+        updateData.supplierId = dto.supplierId;
+      }
+
       await tx.ingredient.update({
         where: { id: ingredientId },
-        data: { stock: { increment: dto.quantity } },
+        data: updateData,
       });
 
-      return purchase;
+      if (priceChanged || supplierChanged) {
+        await tx.ingredientPriceHistory.create({
+          data: {
+            ingredientId,
+            price: unitPrice,
+            changedBy: userId,
+            supplierId: dto.supplierId,
+          },
+        });
+      }
+
+      return { purchase, priceChanged };
     });
+
+    if (result.priceChanged) {
+      this.eventEmitter.emit('ingredient.price_updated', {
+        ingredientId,
+        newCostPrice: unitPrice,
+      });
+    }
+
+    return result.purchase;
   }
 
   async findPurchases(
@@ -198,7 +241,7 @@ export class IngredientsService {
     });
     if (!purchase) throw new NotFoundException(`Purchase ${purchaseId} not found`);
 
-    return this.prisma.$transaction(async (tx) => {
+    const result = await this.prisma.$transaction(async (tx) => {
       const ingredient = await tx.ingredient.findFirst({
         where: { id: ingredientId, restaurantId },
       });
@@ -209,11 +252,52 @@ export class IngredientsService {
       }
 
       await tx.purchase.delete({ where: { id: purchaseId } });
-      return tx.ingredient.update({
-        where: { id: ingredientId },
-        data: { stock: { decrement: purchase.quantity } },
+
+      const latest = await tx.purchase.findFirst({
+        where: { ingredientId, restaurantId },
+        orderBy: { purchasedAt: 'desc' },
       });
+
+      const newCostPrice = latest ? Number(latest.unitPrice) : 0;
+      const newSupplierId = latest ? latest.supplierId : null;
+      const priceChanged = Number(ingredient.costPrice) !== newCostPrice;
+      const supplierChanged = (ingredient.supplierId ?? null) !== newSupplierId;
+
+      const updateData: {
+        stock: { decrement: Prisma.Decimal | number };
+        costPrice?: number;
+        supplierId?: string | null;
+      } = { stock: { decrement: purchase.quantity } };
+
+      if (priceChanged || supplierChanged) {
+        updateData.costPrice = newCostPrice;
+        updateData.supplierId = newSupplierId;
+        await tx.ingredientPriceHistory.create({
+          data: {
+            ingredientId,
+            price: newCostPrice,
+            changedBy: purchase.createdBy,
+            supplierId: newSupplierId,
+          },
+        });
+      }
+
+      const updated = await tx.ingredient.update({
+        where: { id: ingredientId },
+        data: updateData,
+      });
+
+      return { updated, priceChanged, newCostPrice };
     });
+
+    if (result.priceChanged) {
+      this.eventEmitter.emit('ingredient.price_updated', {
+        ingredientId,
+        newCostPrice: result.newCostPrice,
+      });
+    }
+
+    return result.updated;
   }
 
   async getPriceHistory(id: string, restaurantId: string) {

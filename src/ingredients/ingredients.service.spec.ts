@@ -218,6 +218,22 @@ describe('IngredientsService', () => {
         data: expect.objectContaining({ supplierId: null, restaurantId: 'rest-1' }),
       });
     });
+
+    it('cria insumo sem custo e sem fornecedor definindo costPrice 0', async () => {
+      mockPrisma.ingredient.create.mockResolvedValue({ ...existingIngredient, costPrice: 0 });
+      await service.create(
+        { name: 'Flour', unit: Unit.KG },
+        'user-1',
+        'rest-1',
+      );
+      expect(mockPrisma.ingredient.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          costPrice: 0,
+          supplierId: null,
+          restaurantId: 'rest-1',
+        }),
+      });
+    });
   });
 
   describe('update', () => {
@@ -369,9 +385,67 @@ describe('IngredientsService', () => {
       );
       expect(mockPrisma.ingredient.update).toHaveBeenCalledWith({
         where: { id: 'ing-1' },
-        data: { stock: { increment: 10 } },
+        data: { stock: { increment: 10 }, costPrice: 0.5, supplierId: 'sup-1' },
       });
       expect(result).toEqual(expect.objectContaining({ unitPrice: 0.5 }));
+    });
+
+    it('atualiza custo e fornecedor do insumo a partir da compra e registra histórico', async () => {
+      mockPrisma.ingredient.findFirst.mockResolvedValue(existingIngredient);
+      mockPrisma.supplier.findFirst.mockResolvedValue(supplier);
+      mockPrisma.purchase.findFirst.mockResolvedValue(null);
+      mockPrisma.purchase.create.mockResolvedValue({ ...purchaseFixture, unitPrice: 0.5 });
+      mockPrisma.ingredient.update.mockResolvedValue({ ...existingIngredient, stock: 20 });
+      mockPrisma.ingredientPriceHistory.create.mockResolvedValue({});
+
+      await service.createPurchase(
+        'ing-1',
+        { supplierId: 'sup-1', quantity: 10, totalValue: 5 },
+        'user-1',
+        'rest-1',
+      );
+
+      expect(mockPrisma.ingredient.update).toHaveBeenCalledWith({
+        where: { id: 'ing-1' },
+        data: { stock: { increment: 10 }, costPrice: 0.5, supplierId: 'sup-1' },
+      });
+      expect(mockPrisma.ingredientPriceHistory.create).toHaveBeenCalledWith({
+        data: { ingredientId: 'ing-1', price: 0.5, changedBy: 'user-1', supplierId: 'sup-1' },
+      });
+      expect(mockEventEmitter.emit).toHaveBeenCalledWith('ingredient.price_updated', {
+        ingredientId: 'ing-1',
+        newCostPrice: 0.5,
+      });
+    });
+
+    it('não sobrescreve custo/fornecedor ao registrar compra mais antiga que a última', async () => {
+      mockPrisma.ingredient.findFirst.mockResolvedValue(existingIngredient);
+      mockPrisma.supplier.findFirst.mockResolvedValue(supplier);
+      mockPrisma.purchase.findFirst.mockResolvedValue({
+        ...purchaseFixture,
+        purchasedAt: new Date('2026-02-01T12:00:00Z'),
+      });
+      mockPrisma.purchase.create.mockResolvedValue({ ...purchaseFixture });
+      mockPrisma.ingredient.update.mockResolvedValue({ ...existingIngredient, stock: 15 });
+
+      await service.createPurchase(
+        'ing-1',
+        {
+          supplierId: 'sup-1',
+          quantity: 5,
+          totalValue: 2.5,
+          purchasedAt: '2026-01-01T12:00:00Z',
+        },
+        'user-1',
+        'rest-1',
+      );
+
+      expect(mockPrisma.ingredient.update).toHaveBeenCalledWith({
+        where: { id: 'ing-1' },
+        data: { stock: { increment: 5 } },
+      });
+      expect(mockPrisma.ingredientPriceHistory.create).not.toHaveBeenCalled();
+      expect(mockEventEmitter.emit).not.toHaveBeenCalled();
     });
 
     it('recusa compra de fornecedor de outro restaurante (NotFoundException)', async () => {
@@ -441,12 +515,74 @@ describe('IngredientsService', () => {
       mockPrisma.purchase.delete.mockResolvedValue(purchaseFixture);
       mockPrisma.ingredient.update.mockResolvedValue({ ...existingIngredient, stock: 5 });
 
+      mockPrisma.ingredientPriceHistory.create.mockResolvedValue({});
+
       await service.removePurchase('ing-1', 'pur-1', 'rest-1');
 
       expect(mockPrisma.purchase.delete).toHaveBeenCalledWith({ where: { id: 'pur-1' } });
       expect(mockPrisma.ingredient.update).toHaveBeenCalledWith({
         where: { id: 'ing-1' },
-        data: { stock: { decrement: 5 } },
+        data: { stock: { decrement: 5 }, costPrice: 0.5, supplierId: 'sup-1' },
+      });
+    });
+
+    it('recalcula custo e fornecedor a partir da compra mais recente restante', async () => {
+      mockPrisma.purchase.findFirst
+        .mockResolvedValueOnce({ ...purchaseFixture, quantity: 5 })
+        .mockResolvedValueOnce({
+          ...purchaseFixture,
+          id: 'pur-0',
+          unitPrice: 1.2,
+          supplierId: 'sup-2',
+          purchasedAt: new Date('2025-12-01'),
+        });
+      mockPrisma.ingredient.findFirst.mockResolvedValue({
+        ...existingIngredient,
+        stock: 10,
+        costPrice: 0.5,
+        supplierId: 'sup-1',
+      });
+      mockPrisma.purchase.delete.mockResolvedValue(purchaseFixture);
+      mockPrisma.ingredient.update.mockResolvedValue({ ...existingIngredient, stock: 5 });
+      mockPrisma.ingredientPriceHistory.create.mockResolvedValue({});
+
+      await service.removePurchase('ing-1', 'pur-1', 'rest-1');
+
+      expect(mockPrisma.ingredient.update).toHaveBeenCalledWith({
+        where: { id: 'ing-1' },
+        data: { stock: { decrement: 5 }, costPrice: 1.2, supplierId: 'sup-2' },
+      });
+      expect(mockPrisma.ingredientPriceHistory.create).toHaveBeenCalledWith({
+        data: { ingredientId: 'ing-1', price: 1.2, changedBy: 'user-1', supplierId: 'sup-2' },
+      });
+      expect(mockEventEmitter.emit).toHaveBeenCalledWith('ingredient.price_updated', {
+        ingredientId: 'ing-1',
+        newCostPrice: 1.2,
+      });
+    });
+
+    it('zera custo e fornecedor ao excluir a última compra', async () => {
+      mockPrisma.purchase.findFirst
+        .mockResolvedValueOnce({ ...purchaseFixture, quantity: 5 })
+        .mockResolvedValueOnce(null);
+      mockPrisma.ingredient.findFirst.mockResolvedValue({
+        ...existingIngredient,
+        stock: 10,
+        costPrice: 0.5,
+        supplierId: 'sup-1',
+      });
+      mockPrisma.purchase.delete.mockResolvedValue(purchaseFixture);
+      mockPrisma.ingredient.update.mockResolvedValue({ ...existingIngredient, stock: 5 });
+      mockPrisma.ingredientPriceHistory.create.mockResolvedValue({});
+
+      await service.removePurchase('ing-1', 'pur-1', 'rest-1');
+
+      expect(mockPrisma.ingredient.update).toHaveBeenCalledWith({
+        where: { id: 'ing-1' },
+        data: { stock: { decrement: 5 }, costPrice: 0, supplierId: null },
+      });
+      expect(mockPrisma.ingredientPriceHistory.create).toHaveBeenCalledWith({
+        data: { ingredientId: 'ing-1', price: 0, changedBy: 'user-1', supplierId: null },
       });
     });
 
