@@ -13,6 +13,7 @@ import {
 } from '@prisma/client';
 import { PrismaPg } from '@prisma/adapter-pg';
 import * as bcrypt from 'bcryptjs';
+import { seedYieldCatalog } from './seed-yield-catalog';
 
 const adapter = new PrismaPg({
   connectionString: process.env.DATABASE_URL ?? '',
@@ -483,6 +484,11 @@ async function main() {
     },
   });
   console.log('Technical sheet PROT-001: seeded');
+
+  const catalog = await seedYieldCatalog(prisma);
+  console.log(
+    `Yield catalog: seeded ${catalog.factors} factors (${catalog.categories} categories, ${catalog.foods} foods, ${catalog.methods} methods, ${catalog.factorTypes} factor types, ${catalog.sources} sources, ${catalog.presentations} presentations, ${catalog.bases} bases, ${catalog.statuses} statuses)`,
+  );
 
   console.log('');
   console.log('Seed completed successfully!');

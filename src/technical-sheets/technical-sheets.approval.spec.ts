@@ -5,7 +5,6 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import {
-  FactorStatus,
   LeftoverPolicy,
   MeasurementBase,
   RevisionStatus,
@@ -118,7 +117,7 @@ const mockPrisma = {
     deleteMany: jest.fn(),
     createMany: jest.fn(),
   },
-  yieldFactor: { findMany: jest.fn() },
+  yieldCatalogFactor: { findMany: jest.fn() },
   auditLog: { create: jest.fn() },
   $queryRaw: jest.fn(),
   $transaction: jest.fn(),
@@ -280,7 +279,7 @@ describe('TechnicalSheetsService — envio e aprovação', () => {
       expect(updateArg.data.approvedAt).toBeInstanceOf(Date);
       expect(updateArg.data.validFrom).toBe(updateArg.data.approvedAt);
       // Sem fator referenciado nos itens, a checagem de congelamento nem consulta o banco.
-      expect(mockPrisma.yieldFactor.findMany).not.toHaveBeenCalled();
+      expect(mockPrisma.yieldCatalogFactor.findMany).not.toHaveBeenCalled();
       expect(result).toEqual(approvedRevision);
     });
 
@@ -342,7 +341,7 @@ describe('TechnicalSheetsService — envio e aprovação', () => {
       });
     });
 
-    it('recusa aprovar revisão cujo fator foi desativado depois do rascunho', async () => {
+    it('recusa aprovar revisão cujo fator não existe mais no catálogo', async () => {
       mockPrisma.technicalSheetRevision.findFirst.mockResolvedValue({
         ...inReviewRevision,
         items: [
@@ -354,14 +353,8 @@ describe('TechnicalSheetsService — envio e aprovação', () => {
           },
         ],
       });
-      mockPrisma.yieldFactor.findMany.mockResolvedValue([
-        {
-          id: 'factor-fc',
-          restaurantId: 'rest-1',
-          status: FactorStatus.INACTIVE,
-          validFrom: null,
-          validTo: null,
-        },
+      mockPrisma.yieldCatalogFactor.findMany.mockResolvedValue([
+        { id: 'factor-fc' },
       ]);
 
       await expect(
@@ -375,7 +368,7 @@ describe('TechnicalSheetsService — envio e aprovação', () => {
       );
     });
 
-    it('aprova revisão com fatores aprovados e vigentes', async () => {
+    it('aprova revisão com fatores existentes no catálogo', async () => {
       mockPrisma.technicalSheetRevision.findFirst.mockResolvedValue({
         ...inReviewRevision,
         items: [
@@ -387,30 +380,16 @@ describe('TechnicalSheetsService — envio e aprovação', () => {
           },
         ],
       });
-      mockPrisma.yieldFactor.findMany.mockResolvedValue([
-        {
-          id: 'factor-fc',
-          restaurantId: 'rest-1',
-          status: FactorStatus.APPROVED,
-          validFrom: null,
-          validTo: null,
-        },
-        {
-          id: 'factor-fco',
-          restaurantId: 'rest-1',
-          status: FactorStatus.APPROVED,
-          validFrom: null,
-          validTo: null,
-        },
+      mockPrisma.yieldCatalogFactor.findMany.mockResolvedValue([
+        { id: 'factor-fc' },
+        { id: 'factor-fco' },
       ]);
 
       await service.approveRevision('sheet-1', 'rev-2', 'user-1', 'rest-1');
 
-      expect(mockPrisma.yieldFactor.findMany).toHaveBeenCalledWith({
-        where: {
-          id: { in: ['factor-fc', 'factor-fco'] },
-          restaurantId: 'rest-1',
-        },
+      expect(mockPrisma.yieldCatalogFactor.findMany).toHaveBeenCalledWith({
+        where: { id: { in: ['factor-fc', 'factor-fco'] } },
+        select: { id: true },
       });
       expect(mockPrisma.technicalSheetRevision.update).toHaveBeenCalledWith(
         expect.objectContaining({

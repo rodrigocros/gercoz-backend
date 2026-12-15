@@ -5,8 +5,6 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import {
-  FactorKind,
-  FactorStatus,
   LeftoverPolicy,
   MeasurementBase,
   Prisma,
@@ -560,9 +558,9 @@ export class TechnicalSheetsService {
 
       this.assertApprovable(revision);
       await this.assertNoCycles(revisionId, tx);
-      // O fc/fco gravado no rascunho é o snapshot que congela: não recalculamos
-      // nada aqui, apenas provamos que o fator ainda era homologado e vigente.
-      await this.assertFactorsFrozen(revision.items, restaurantId, tx);
+      // O fc/fco gravado no rascunho é o snapshot que congela: os fatores
+      // escolhidos do catálogo precisam continuar existindo.
+      await this.assertFactorsFrozen(revision.items, tx);
 
       const now = new Date();
       let plannedPortions = revision.plannedPortions;
@@ -671,11 +669,7 @@ export class TechnicalSheetsService {
         });
         if (!ingredient) throw new NotFoundException('Insumo não encontrado');
 
-        const factors = await this.resolveItemFactors(
-          this.prisma,
-          item,
-          restaurantId,
-        );
+        const factors = await this.resolveItemFactors(this.prisma, item);
 
         items.push({
           kind: item.kind,
@@ -702,11 +696,7 @@ export class TechnicalSheetsService {
         item.subrecipeRevisionId,
         restaurantId,
       );
-      const factors = await this.resolveItemFactors(
-        this.prisma,
-        item,
-        restaurantId,
-      );
+      const factors = await this.resolveItemFactors(this.prisma, item);
       items.push({
         kind: item.kind,
         base: item.base,
@@ -868,8 +858,7 @@ export class TechnicalSheetsService {
 
   private async assertFactorsFrozen(
     items: Array<{ factorId: string | null; fcoFactorId: string | null }>,
-    restaurantId: string,
-    tx: Pick<Prisma.TransactionClient, 'yieldFactor'>,
+    tx: Pick<Prisma.TransactionClient, 'yieldCatalogFactor'>,
   ): Promise<void> {
     const ids = [
       ...new Set(
@@ -883,22 +872,15 @@ export class TechnicalSheetsService {
     // Item manual (ou sem fator) não referência nada a congelar: nada a consultar.
     if (ids.length === 0) return;
 
-    const factors = await tx.yieldFactor.findMany({
-      where: { id: { in: ids }, restaurantId },
+    const factors = await tx.yieldCatalogFactor.findMany({
+      where: { id: { in: ids } },
+      select: { id: true },
     });
-    const byId = new Map(factors.map((factor) => [factor.id, factor]));
-    const now = new Date();
+    const found = new Set(factors.map((factor) => factor.id));
 
     for (const id of ids) {
-      const factor = byId.get(id);
-      const outOfWindow =
-        factor &&
-        ((factor.validFrom !== null && factor.validFrom > now) ||
-          (factor.validTo !== null && factor.validTo < now));
-      if (!factor || factor.status !== FactorStatus.APPROVED || outOfWindow)
-        throw new BadRequestException(
-          'Fator do item não está aprovado ou vigente',
-        );
+      if (!found.has(id))
+        throw new BadRequestException('Fator do item não encontrado');
     }
   }
 
@@ -981,9 +963,8 @@ export class TechnicalSheetsService {
   }
 
   private async resolveItemFactors(
-    db: Pick<Prisma.TransactionClient, 'yieldFactor'>,
+    db: Pick<Prisma.TransactionClient, 'yieldCatalogFactor'>,
     item: SheetItemDto,
-    restaurantId: string,
   ): Promise<{
     fc: number | null;
     fco: number | null;
@@ -1007,28 +988,14 @@ export class TechnicalSheetsService {
       };
     }
 
-    const ingredientId = item.ingredientId;
-    const now = new Date();
-
     // Sequencial de propósito: os testes enfileiram os mocks na ordem FC, FCo.
     const fc = await this.resolveItemFactorField(db, {
-      restaurantId,
-      ingredientId,
-      kind: FactorKind.FC,
       explicitId: item.factorId,
       manualValue: item.fc ?? null,
-      automatic:
-        item.base === MeasurementBase.PL || item.base === MeasurementBase.PC,
-      now,
     });
     const fco = await this.resolveItemFactorField(db, {
-      restaurantId,
-      ingredientId,
-      kind: FactorKind.FCO,
       explicitId: item.fcoFactorId,
       manualValue: item.fco ?? null,
-      automatic: item.base === MeasurementBase.PC,
-      now,
     });
 
     return {
@@ -1041,15 +1008,10 @@ export class TechnicalSheetsService {
   }
 
   private async resolveItemFactorField(
-    db: Pick<Prisma.TransactionClient, 'yieldFactor'>,
+    db: Pick<Prisma.TransactionClient, 'yieldCatalogFactor'>,
     params: {
-      restaurantId: string;
-      ingredientId: string;
-      kind: FactorKind;
       explicitId?: string;
       manualValue: number | null;
-      automatic: boolean;
-      now: Date;
     },
   ): Promise<{
     value: number | null;
@@ -1062,58 +1024,19 @@ export class TechnicalSheetsService {
     }
 
     if (params.explicitId) {
-      const factor = await db.yieldFactor.findFirst({
-        where: { id: params.explicitId, restaurantId: params.restaurantId },
+      const factor = await db.yieldCatalogFactor.findUnique({
+        where: { id: params.explicitId },
+        select: { id: true, fator: true },
       });
       if (!factor) throw new NotFoundException('Fator não encontrado');
-      if (factor.status !== FactorStatus.APPROVED)
-        throw new BadRequestException('Fator precisa estar aprovado');
-      if (!this.isFactorInWindow(factor, params.now))
-        throw new BadRequestException('Fator fora de vigência');
-      if (factor.kind !== params.kind)
-        throw new BadRequestException('Tipo de fator incompatível');
-      if (factor.ingredientId && factor.ingredientId !== params.ingredientId)
-        throw new BadRequestException('Fator não pertence ao insumo');
       return {
-        value: Number(factor.value),
+        value: Number(factor.fator),
         factorId: factor.id,
         origin: 'FACTOR',
       };
     }
 
-    if (!params.automatic) {
-      return { value: null, factorId: null, origin: null };
-    }
-
-    const factor = await db.yieldFactor.findFirst({
-      where: {
-        restaurantId: params.restaurantId,
-        ingredientId: params.ingredientId,
-        status: FactorStatus.APPROVED,
-        kind: params.kind,
-        AND: [
-          { OR: [{ validFrom: null }, { validFrom: { lte: params.now } }] },
-          { OR: [{ validTo: null }, { validTo: { gte: params.now } }] },
-        ],
-      },
-      orderBy: [{ approvedAt: 'desc' }, { createdAt: 'desc' }],
-    });
-    if (!factor) return { value: null, factorId: null, origin: null };
-
-    return {
-      value: Number(factor.value),
-      factorId: factor.id,
-      origin: 'FACTOR',
-    };
-  }
-
-  private isFactorInWindow(
-    factor: { validFrom: Date | null; validTo: Date | null },
-    now: Date,
-  ): boolean {
-    if (factor.validFrom && factor.validFrom > now) return false;
-    if (factor.validTo && factor.validTo < now) return false;
-    return true;
+    return { value: null, factorId: null, origin: null };
   }
 
   private factorSourceOf(
@@ -1151,7 +1074,7 @@ export class TechnicalSheetsService {
       if (dimensionOf(item.unit) !== dimensionOf(ingredient.unit))
         throw new BadRequestException('Unidade incompatível com o insumo');
 
-      const factors = await this.resolveItemFactors(tx, item, restaurantId);
+      const factors = await this.resolveItemFactors(tx, item);
 
       return {
         revisionId,
@@ -1183,7 +1106,7 @@ export class TechnicalSheetsService {
     if (dimensionOf(item.unit) !== dimensionOf(subrecipe.yieldUnit))
       throw new BadRequestException('Unidade incompatível com a subreceita');
 
-    const factors = await this.resolveItemFactors(tx, item, restaurantId);
+    const factors = await this.resolveItemFactors(tx, item);
 
     return {
       revisionId,

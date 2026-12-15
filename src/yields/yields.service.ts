@@ -1,323 +1,464 @@
 import {
-  BadRequestException,
   ConflictException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { FactorStatus, Prisma } from '@prisma/client';
+import { Prisma, YieldBasisKind } from '@prisma/client';
+import { randomUUID } from 'crypto';
 import { PrismaService } from '../common/prisma.service';
-import { CalculationError } from '../technical-sheets/calculation/units';
-import { AggregateTrialsDto } from './dto/aggregate-trials.dto';
-import { CreateFactorFromTrialsDto } from './dto/create-factor-from-trials.dto';
-import { CreateYieldFactorDto } from './dto/create-yield-factor.dto';
-import { CreateYieldTrialDto } from './dto/create-yield-trial.dto';
-import { UpdateYieldFactorDto } from './dto/update-yield-factor.dto';
-import {
-  AggregatedTrials,
-  aggregateTrials as aggregateTrialMeasurements,
-  computeTrialFactors,
-  factorValueForKind,
-  TrialFactors,
-  TrialMeasurements,
-} from './yields.calculation';
+import { CreateYieldCatalogFactorDto } from './dto/create-yield-catalog-factor.dto';
+import { UpdateYieldCatalogFactorDto } from './dto/update-yield-catalog-factor.dto';
 
-const MIN_SAMPLE_SIZE = 3;
+type CatalogQuery = {
+  categoryId?: string;
+  foodId?: string;
+  methodId?: string;
+  factorTypeId?: string;
+  search?: string;
+};
+
+const CATALOG_INCLUDE = {
+  category: { select: { id: true, name: true } },
+  food: { select: { id: true, name: true } },
+  method: { select: { id: true, name: true } },
+  presentation: { select: { id: true, name: true } },
+  factorType: { select: { id: true, name: true } },
+  denominator: { select: { id: true, name: true } },
+  numerator: { select: { id: true, name: true } },
+  source: { select: { id: true, name: true, url: true } },
+  status: { select: { id: true, name: true } },
+} satisfies Prisma.YieldCatalogFactorInclude;
+
+type CatalogFactorRecord = Prisma.YieldCatalogFactorGetPayload<{
+  include: typeof CATALOG_INCLUDE;
+}>;
+
+const DEFAULT_PRESENTATION = 'Cadastro manual';
+const DEFAULT_STATUS = 'Cadastro manual';
 
 @Injectable()
 export class YieldsService {
   constructor(private prisma: PrismaService) {}
 
-  async findFactors(
-    query: { ingredientId?: string; status?: FactorStatus },
-    restaurantId: string,
-  ) {
-    return this.prisma.yieldFactor.findMany({
-      where: {
-        restaurantId,
-        ...(query.ingredientId ? { ingredientId: query.ingredientId } : {}),
-        ...(query.status ? { status: query.status } : {}),
-      },
-      orderBy: { createdAt: 'desc' },
-    });
-  }
+  async findCatalogFactors(query: CatalogQuery) {
+    const search = query.search?.trim();
+    const where: Prisma.YieldCatalogFactorWhereInput = {
+      ...(query.categoryId ? { categoryId: query.categoryId } : {}),
+      ...(query.foodId ? { foodId: query.foodId } : {}),
+      ...(query.methodId ? { methodId: query.methodId } : {}),
+      ...(query.factorTypeId ? { factorTypeId: query.factorTypeId } : {}),
+      ...(search
+        ? {
+            OR: [
+              { id: { contains: search, mode: 'insensitive' } },
+              { descricaoOriginal: { contains: search, mode: 'insensitive' } },
+              { food: { name: { contains: search, mode: 'insensitive' } } },
+              { method: { name: { contains: search, mode: 'insensitive' } } },
+              { category: { name: { contains: search, mode: 'insensitive' } } },
+            ],
+          }
+        : {}),
+    };
 
-  async createFactor(
-    dto: CreateYieldFactorDto,
-    userId: string,
-    restaurantId: string,
-  ) {
-    if (dto.ingredientId) {
-      await this.assertIngredient(dto.ingredientId, restaurantId);
-    }
-
-    return this.prisma.yieldFactor.create({
-      data: {
-        restaurantId,
-        createdBy: userId,
-        status: FactorStatus.REFERENCE,
-        kind: dto.kind,
-        value: dto.value,
-        ingredientId: dto.ingredientId ?? null,
-        cut: dto.cut ?? null,
-        method: dto.method ?? null,
-        equipment: dto.equipment ?? null,
-        weighingPoint: dto.weighingPoint ?? null,
-        source: dto.source ?? null,
-        sourceRef: dto.sourceRef ?? null,
-        sampleSize: dto.sampleSize ?? null,
-        validFrom: this.toDate(dto.validFrom) ?? null,
-        validTo: this.toDate(dto.validTo) ?? null,
-        notes: dto.notes ?? null,
-      },
-    });
-  }
-
-  async updateFactor(
-    id: string,
-    dto: UpdateYieldFactorDto,
-    restaurantId: string,
-  ) {
-    const existing = await this.findFactorOrFail(id, restaurantId);
-
-    if (existing.status === FactorStatus.APPROVED) {
-      throw new ConflictException('Fator aprovado não pode ser editado');
-    }
-    if (existing.status === FactorStatus.INACTIVE) {
-      throw new ConflictException('Fator inativo não pode ser editado');
-    }
-    if (dto.ingredientId) {
-      await this.assertIngredient(dto.ingredientId, restaurantId);
-    }
-
-    const { validFrom, validTo, ...rest } = dto;
-    const data: Prisma.YieldFactorUncheckedUpdateInput = { ...rest };
-    if (validFrom !== undefined) data.validFrom = this.toDate(validFrom);
-    if (validTo !== undefined) data.validTo = this.toDate(validTo);
-
-    return this.prisma.yieldFactor.update({ where: { id }, data });
-  }
-
-  async approveFactor(id: string, userId: string, restaurantId: string) {
-    const existing = await this.findFactorOrFail(id, restaurantId);
-
-    if (existing.status === FactorStatus.INACTIVE) {
-      throw new ConflictException('Fator inativo não pode ser homologado');
-    }
-    if (existing.sampleSize != null && existing.sampleSize < MIN_SAMPLE_SIZE) {
-      throw new BadRequestException(
-        'Ensaio AF-R07 exige ao menos 3 lotes comparáveis',
-      );
-    }
-
-    return this.prisma.yieldFactor.update({
-      where: { id },
-      data: {
-        status: FactorStatus.APPROVED,
-        approvedBy: userId,
-        approvedAt: new Date(),
-      },
-    });
-  }
-
-  async deactivateFactor(id: string, restaurantId: string) {
-    await this.findFactorOrFail(id, restaurantId);
-
-    return this.prisma.yieldFactor.update({
-      where: { id },
-      data: { status: FactorStatus.INACTIVE },
-    });
-  }
-
-  async createTrial(dto: CreateYieldTrialDto, restaurantId: string) {
-    if (dto.sheetRevisionId) {
-      const revision = await this.prisma.technicalSheetRevision.findFirst({
-        where: { id: dto.sheetRevisionId, sheet: { restaurantId } },
-      });
-      if (!revision) throw new NotFoundException('Revisão não encontrada');
-    }
-    if (dto.ingredientId) {
-      await this.assertIngredient(dto.ingredientId, restaurantId);
-    }
-    if (dto.factorId) {
-      await this.findFactorOrFail(dto.factorId, restaurantId);
-    }
-
-    const factors = this.computeTrialFactorsOrFail({
-      pb: dto.pb,
-      pl: dto.pl,
-      pc: dto.pc,
+    const rows = await this.prisma.yieldCatalogFactor.findMany({
+      where,
+      orderBy: [
+        { category: { name: 'asc' } },
+        { food: { name: 'asc' } },
+        { method: { name: 'asc' } },
+        { id: 'asc' },
+      ],
+      include: CATALOG_INCLUDE,
     });
 
-    return this.prisma.yieldTrial.create({
-      data: {
-        restaurantId,
-        sheetRevisionId: dto.sheetRevisionId ?? null,
-        ingredientId: dto.ingredientId ?? null,
-        factorId: dto.factorId ?? null,
-        lotCode: dto.lotCode ?? null,
-        performedAt: new Date(dto.performedAt),
-        operator: dto.operator ?? null,
-        method: dto.method ?? null,
-        equipment: dto.equipment ?? null,
-        weighingPoint: dto.weighingPoint ?? null,
-        pb: dto.pb,
-        pl: dto.pl,
-        pc: dto.pc,
-        trimmings: dto.trimmings ?? null,
-        broth: dto.broth ?? null,
-        fc: factors.fc,
-        fco: factors.fco,
-        globalYield: factors.globalYield,
-        notes: dto.notes ?? null,
-      },
-    });
+    return rows.map((row) => this.mapCatalogFactor(row));
   }
 
-  async findTrials(
-    query: { sheetRevisionId?: string; ingredientId?: string },
-    restaurantId: string,
-  ) {
-    return this.prisma.yieldTrial.findMany({
-      where: {
-        restaurantId,
-        ...(query.sheetRevisionId
-          ? { sheetRevisionId: query.sheetRevisionId }
-          : {}),
-        ...(query.ingredientId ? { ingredientId: query.ingredientId } : {}),
-      },
-      orderBy: { performedAt: 'desc' },
-    });
-  }
-
-  async findTrial(id: string, restaurantId: string) {
-    const trial = await this.prisma.yieldTrial.findFirst({
-      where: { id, restaurantId },
-    });
-    if (!trial) throw new NotFoundException('Ensaio não encontrado');
-    return trial;
-  }
-
-  async aggregateTrials(
-    dto: AggregateTrialsDto,
-    restaurantId: string,
-  ): Promise<AggregatedTrials> {
-    await this.assertIngredient(dto.ingredientId, restaurantId);
-
-    const trials = await this.prisma.yieldTrial.findMany({
-      where: this.buildTrialAggregateWhere(dto, restaurantId),
-      orderBy: { performedAt: 'asc' },
-    });
-
-    // Sem ensaios a agregação é vazia, não um erro: quem decide recusar é o
-    // consumidor (ex.: criar fator medido).
-    return aggregateTrialMeasurements(
-      trials.map((trial) => ({
-        pb: Number(trial.pb),
-        pl: Number(trial.pl),
-        pc: Number(trial.pc),
-      })),
-    );
-  }
-
-  async createFactorFromTrials(
-    dto: CreateFactorFromTrialsDto,
-    userId: string,
-    restaurantId: string,
-  ) {
-    const aggregate = await this.aggregateTrials(dto, restaurantId);
-
-    if (aggregate.count === 0) {
-      throw new BadRequestException(
-        'Nenhum ensaio encontrado para os critérios',
-      );
-    }
-
-    return this.prisma.yieldFactor.create({
-      data: {
-        restaurantId,
-        createdBy: userId,
-        status: FactorStatus.MEASURED,
-        kind: dto.kind,
-        ingredientId: dto.ingredientId,
-        value: this.factorValueOrFail(dto.kind, aggregate),
-        sampleSize: aggregate.count,
-        cut: dto.cut ?? null,
-        method: dto.method ?? null,
-        equipment: dto.equipment ?? null,
-        weighingPoint: dto.weighingPoint ?? null,
-        source: dto.source ?? 'AF-R07',
-        sourceRef: dto.sourceRef ?? null,
-        validFrom: this.toDate(dto.validFrom) ?? null,
-        validTo: this.toDate(dto.validTo) ?? null,
-        notes: dto.notes ?? null,
-      },
-    });
-  }
-
-  private buildTrialAggregateWhere(
-    dto: AggregateTrialsDto,
-    restaurantId: string,
-  ): Prisma.YieldTrialWhereInput {
-    const performedAt: Prisma.DateTimeFilter = {};
-    if (dto.performedFrom) performedAt.gte = this.toDate(dto.performedFrom);
-    if (dto.performedTo) performedAt.lte = this.toDate(dto.performedTo);
+  async getCatalogMetadata() {
+    const [
+      categories,
+      foods,
+      methods,
+      factorTypes,
+      presentations,
+      statuses,
+      sources,
+      denominators,
+      numerators,
+    ] = await Promise.all([
+      this.prisma.yieldCategory.findMany({
+        orderBy: { name: 'asc' },
+        select: { id: true, name: true },
+      }),
+      this.prisma.yieldFood.findMany({
+        orderBy: { name: 'asc' },
+        select: {
+          id: true,
+          name: true,
+          categories: { select: { categoryId: true } },
+        },
+      }),
+      this.prisma.yieldMethod.findMany({
+        orderBy: { name: 'asc' },
+        select: { id: true, name: true },
+      }),
+      this.prisma.yieldFactorType.findMany({
+        orderBy: { name: 'asc' },
+        select: { id: true, name: true },
+      }),
+      this.prisma.yieldPresentation.findMany({
+        orderBy: { name: 'asc' },
+        select: { id: true, name: true },
+      }),
+      this.prisma.yieldCatalogStatus.findMany({
+        orderBy: { name: 'asc' },
+        select: { id: true, name: true },
+      }),
+      this.prisma.yieldSource.findMany({
+        orderBy: { name: 'asc' },
+        select: { id: true, name: true, url: true },
+      }),
+      this.prisma.yieldBasis.findMany({
+        where: { kind: YieldBasisKind.DENOMINATOR },
+        orderBy: { name: 'asc' },
+        select: { id: true, name: true },
+      }),
+      this.prisma.yieldBasis.findMany({
+        where: { kind: YieldBasisKind.NUMERATOR },
+        orderBy: { name: 'asc' },
+        select: { id: true, name: true },
+      }),
+    ]);
 
     return {
-      restaurantId,
-      ingredientId: dto.ingredientId,
-      ...(dto.method ? { method: dto.method } : {}),
-      ...(dto.equipment ? { equipment: dto.equipment } : {}),
-      ...(dto.weighingPoint ? { weighingPoint: dto.weighingPoint } : {}),
-      ...(dto.performedFrom || dto.performedTo ? { performedAt } : {}),
+      categories,
+      foods: foods.map((food) => ({
+        id: food.id,
+        name: food.name,
+        categoryIds: food.categories.map((item) => item.categoryId),
+      })),
+      methods,
+      factorTypes,
+      presentations,
+      statuses,
+      sources,
+      denominators,
+      numerators,
     };
   }
 
-  private factorValueOrFail(
-    kind: CreateFactorFromTrialsDto['kind'],
-    aggregate: AggregatedTrials,
-  ): number {
-    try {
-      return factorValueForKind(kind, aggregate);
-    } catch (error) {
-      // Agregação sem valor é entrada inválida, não falha do servidor.
-      if (error instanceof CalculationError) {
-        throw new BadRequestException(error.message);
-      }
-      throw error;
-    }
+  async createCatalogFactor(dto: CreateYieldCatalogFactorDto) {
+    const category = await this.ensureCategory(dto.category);
+    const food = await this.ensureFood(dto.food);
+    const method = await this.ensureMethod(dto.method);
+    const factorType = await this.ensureFactorType(dto.factorType);
+    const presentation = await this.ensurePresentation(
+      dto.presentation?.trim() || DEFAULT_PRESENTATION,
+    );
+    const status = await this.ensureStatus(
+      dto.status?.trim() || DEFAULT_STATUS,
+    );
+    const denominator = await this.ensureBasis(
+      YieldBasisKind.DENOMINATOR,
+      dto.baseDenominador,
+    );
+    const numerator = await this.ensureBasis(
+      YieldBasisKind.NUMERATOR,
+      dto.baseNumerador,
+    );
+    const source = await this.ensureSource(dto.fonte, dto.url);
+    await this.linkFoodCategory(food.id, category.id);
+
+    const created = await this.prisma.yieldCatalogFactor.create({
+      data: {
+        id: this.newManualId(),
+        categoryId: category.id,
+        foodId: food.id,
+        descricaoOriginal: dto.descricaoOriginal?.trim() || food.name,
+        methodId: method.id,
+        metodoOriginal: dto.metodoOriginal?.trim() || method.name,
+        presentationId: presentation.id,
+        factorTypeId: factorType.id,
+        fator: dto.fator,
+        rendimentoPercentual:
+          dto.rendimentoPercentual ?? this.round(dto.fator * 100, 4),
+        fatorComResiduos: dto.fatorComResiduos ?? null,
+        sampleSize: dto.sampleSize ?? null,
+        incerteza: this.optionalText(dto.incerteza) ?? null,
+        minFactor: dto.minFactor ?? null,
+        maxFactor: dto.maxFactor ?? null,
+        tempCentroEstudoC: this.optionalText(dto.tempCentroEstudoC) ?? null,
+        denominatorId: denominator.id,
+        numeratorId: numerator.id,
+        sourceId: source.id,
+        localizador: this.optionalText(dto.localizador) ?? null,
+        statusId: status.id,
+        observacao: this.optionalText(dto.observacao) ?? null,
+        isManual: true,
+      },
+      include: CATALOG_INCLUDE,
+    });
+
+    return this.mapCatalogFactor(created);
   }
 
-  private async findFactorOrFail(id: string, restaurantId: string) {
-    const factor = await this.prisma.yieldFactor.findFirst({
-      where: { id, restaurantId },
+  async updateCatalogFactor(id: string, dto: UpdateYieldCatalogFactorDto) {
+    const existing = await this.findCatalogFactorOrFail(id);
+    if (!existing.isManual) {
+      throw new ConflictException(
+        'Fator importado do catálogo não pode ser editado',
+      );
+    }
+
+    const data: Prisma.YieldCatalogFactorUncheckedUpdateInput = {};
+
+    if (dto.category !== undefined) {
+      data.categoryId = (await this.ensureCategory(dto.category)).id;
+    }
+    if (dto.food !== undefined) {
+      data.foodId = (await this.ensureFood(dto.food)).id;
+    }
+    if (dto.method !== undefined) {
+      data.methodId = (await this.ensureMethod(dto.method)).id;
+    }
+    if (dto.factorType !== undefined) {
+      data.factorTypeId = (await this.ensureFactorType(dto.factorType)).id;
+    }
+    if (dto.presentation !== undefined) {
+      data.presentationId = (
+        await this.ensurePresentation(
+          dto.presentation.trim() || DEFAULT_PRESENTATION,
+        )
+      ).id;
+    }
+    if (dto.status !== undefined) {
+      data.statusId = (
+        await this.ensureStatus(dto.status.trim() || DEFAULT_STATUS)
+      ).id;
+    }
+    if (dto.baseDenominador !== undefined) {
+      data.denominatorId = (
+        await this.ensureBasis(YieldBasisKind.DENOMINATOR, dto.baseDenominador)
+      ).id;
+    }
+    if (dto.baseNumerador !== undefined) {
+      data.numeratorId = (
+        await this.ensureBasis(YieldBasisKind.NUMERATOR, dto.baseNumerador)
+      ).id;
+    }
+    if (dto.fonte !== undefined || dto.url !== undefined) {
+      data.sourceId = (
+        await this.ensureSource(
+          dto.fonte?.trim() || existing.source.name,
+          dto.url,
+        )
+      ).id;
+    }
+
+    const foodId = typeof data.foodId === 'string' ? data.foodId : existing.foodId;
+    const categoryId =
+      typeof data.categoryId === 'string'
+        ? data.categoryId
+        : existing.categoryId;
+    if (dto.food !== undefined || dto.category !== undefined) {
+      await this.linkFoodCategory(foodId, categoryId);
+    }
+
+    if (dto.descricaoOriginal !== undefined) {
+      data.descricaoOriginal =
+        dto.descricaoOriginal.trim() ||
+        (
+          await this.prisma.yieldFood.findUnique({
+            where: { id: foodId },
+            select: { name: true },
+          })
+        )?.name ||
+        existing.food.name;
+    }
+    if (dto.metodoOriginal !== undefined) {
+      data.metodoOriginal =
+        dto.metodoOriginal.trim() ||
+        (
+          await this.prisma.yieldMethod.findUnique({
+            where: { id: this.relationId(data.methodId, existing.methodId) },
+            select: { name: true },
+          })
+        )?.name ||
+        existing.method.name;
+    }
+    if (dto.fator !== undefined) {
+      data.fator = dto.fator;
+      if (dto.rendimentoPercentual === undefined) {
+        data.rendimentoPercentual = this.round(dto.fator * 100, 4);
+      }
+    }
+    if (dto.rendimentoPercentual !== undefined) {
+      data.rendimentoPercentual = dto.rendimentoPercentual;
+    }
+    if (dto.fatorComResiduos !== undefined) {
+      data.fatorComResiduos = dto.fatorComResiduos;
+    }
+    if (dto.sampleSize !== undefined) data.sampleSize = dto.sampleSize;
+    if (dto.incerteza !== undefined) {
+      data.incerteza = this.optionalText(dto.incerteza);
+    }
+    if (dto.minFactor !== undefined) data.minFactor = dto.minFactor;
+    if (dto.maxFactor !== undefined) data.maxFactor = dto.maxFactor;
+    if (dto.tempCentroEstudoC !== undefined) {
+      data.tempCentroEstudoC = this.optionalText(dto.tempCentroEstudoC);
+    }
+    if (dto.localizador !== undefined) {
+      data.localizador = this.optionalText(dto.localizador);
+    }
+    if (dto.observacao !== undefined) {
+      data.observacao = this.optionalText(dto.observacao);
+    }
+
+    const updated = await this.prisma.yieldCatalogFactor.update({
+      where: { id },
+      data,
+      include: CATALOG_INCLUDE,
+    });
+    return this.mapCatalogFactor(updated);
+  }
+
+  async deleteCatalogFactor(id: string) {
+    const existing = await this.findCatalogFactorOrFail(id);
+    if (!existing.isManual) {
+      throw new ConflictException(
+        'Fator importado do catálogo não pode ser excluído',
+      );
+    }
+
+    const usage = await this.prisma.sheetItem.count({
+      where: { OR: [{ factorId: id }, { fcoFactorId: id }] },
+    });
+    if (usage > 0) {
+      throw new ConflictException('Fator está em uso em fichas técnicas');
+    }
+
+    await this.prisma.yieldCatalogFactor.delete({ where: { id } });
+  }
+
+  private async findCatalogFactorOrFail(id: string) {
+    const factor = await this.prisma.yieldCatalogFactor.findUnique({
+      where: { id },
+      include: CATALOG_INCLUDE,
     });
     if (!factor) throw new NotFoundException('Fator não encontrado');
     return factor;
   }
 
-  private async assertIngredient(ingredientId: string, restaurantId: string) {
-    const ingredient = await this.prisma.ingredient.findFirst({
-      where: { id: ingredientId, restaurantId },
+  private relationId(next: unknown, fallback: string): string {
+    return typeof next === 'string' ? next : fallback;
+  }
+
+  private mapCatalogFactor(row: CatalogFactorRecord) {
+    return {
+      ...row,
+      fator: Number(row.fator),
+      rendimentoPercentual: Number(row.rendimentoPercentual),
+      fatorComResiduos:
+        row.fatorComResiduos === null ? null : Number(row.fatorComResiduos),
+      minFactor: row.minFactor === null ? null : Number(row.minFactor),
+      maxFactor: row.maxFactor === null ? null : Number(row.maxFactor),
+    };
+  }
+
+  private ensureCategory(name: string) {
+    const trimmed = name.trim();
+    return this.prisma.yieldCategory.upsert({
+      where: { name: trimmed },
+      create: { name: trimmed },
+      update: {},
     });
-    if (!ingredient) throw new NotFoundException('Insumo não encontrado');
   }
 
-  private computeTrialFactorsOrFail(
-    measurements: TrialMeasurements,
-  ): TrialFactors {
-    try {
-      return computeTrialFactors(measurements);
-    } catch (error) {
-      // Massa inválida é entrada inválida, não falha do servidor.
-      if (error instanceof CalculationError) {
-        throw new BadRequestException(error.message);
-      }
-      throw error;
-    }
+  private ensureFood(name: string) {
+    const trimmed = name.trim();
+    return this.prisma.yieldFood.upsert({
+      where: { name: trimmed },
+      create: { name: trimmed },
+      update: {},
+    });
   }
 
-  private toDate(value?: string): Date | null | undefined {
+  private ensureMethod(name: string) {
+    const trimmed = name.trim();
+    return this.prisma.yieldMethod.upsert({
+      where: { name: trimmed },
+      create: { name: trimmed },
+      update: {},
+    });
+  }
+
+  private ensureFactorType(name: string) {
+    const trimmed = name.trim();
+    return this.prisma.yieldFactorType.upsert({
+      where: { name: trimmed },
+      create: { name: trimmed },
+      update: {},
+    });
+  }
+
+  private ensurePresentation(name: string) {
+    const trimmed = name.trim();
+    return this.prisma.yieldPresentation.upsert({
+      where: { name: trimmed },
+      create: { name: trimmed },
+      update: {},
+    });
+  }
+
+  private ensureStatus(name: string) {
+    const trimmed = name.trim();
+    return this.prisma.yieldCatalogStatus.upsert({
+      where: { name: trimmed },
+      create: { name: trimmed },
+      update: {},
+    });
+  }
+
+  private ensureSource(name: string, url?: string) {
+    const trimmed = name.trim();
+    const normalizedUrl =
+      url !== undefined ? this.optionalText(url) : undefined;
+    return this.prisma.yieldSource.upsert({
+      where: { name: trimmed },
+      create: { name: trimmed, url: normalizedUrl ?? null },
+      update: normalizedUrl !== undefined ? { url: normalizedUrl } : {},
+    });
+  }
+
+  private ensureBasis(kind: YieldBasisKind, name: string) {
+    const trimmed = name.trim();
+    return this.prisma.yieldBasis.upsert({
+      where: { kind_name: { kind, name: trimmed } },
+      create: { kind, name: trimmed },
+      update: {},
+    });
+  }
+
+  private linkFoodCategory(foodId: string, categoryId: string) {
+    return this.prisma.yieldFoodCategory.upsert({
+      where: { foodId_categoryId: { foodId, categoryId } },
+      create: { foodId, categoryId },
+      update: {},
+    });
+  }
+
+  private newManualId(): string {
+    return `MAN-${randomUUID().split('-')[0].toUpperCase()}`;
+  }
+
+  private optionalText(value?: string): string | null | undefined {
     if (value === undefined) return undefined;
-    return value ? new Date(value) : null;
+    const trimmed = value.trim();
+    return trimmed ? trimmed : null;
+  }
+
+  private round(value: number, digits: number): number {
+    const factor = 10 ** digits;
+    return Math.round(value * factor) / factor;
   }
 }

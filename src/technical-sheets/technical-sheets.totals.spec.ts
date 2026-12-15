@@ -1,6 +1,4 @@
 import {
-  FactorKind,
-  FactorStatus,
   LeftoverPolicy,
   MeasurementBase,
   RevisionStatus,
@@ -450,7 +448,7 @@ describe('computeTotals', () => {
 describe('TechnicalSheetsService — prévia de cálculo', () => {
   const mockPrisma = {
     ingredient: { findFirst: jest.fn() },
-    yieldFactor: { findFirst: jest.fn() },
+    yieldCatalogFactor: { findUnique: jest.fn() },
     technicalSheetRevision: { findFirst: jest.fn() },
   };
 
@@ -468,7 +466,7 @@ describe('TechnicalSheetsService — prévia de cálculo', () => {
     service = module.get<TechnicalSheetsService>(TechnicalSheetsService);
   });
 
-  it('resolve fatores aprovados na prévia de conteúdo sem FC/FCo', async () => {
+  it('resolve fatores explícitos do catálogo na prévia de conteúdo sem FC/FCo', async () => {
     mockPrisma.ingredient.findFirst.mockResolvedValue({
       id: 'ing-1',
       restaurantId: 'rest-1',
@@ -476,25 +474,9 @@ describe('TechnicalSheetsService — prévia de cálculo', () => {
       unit: Unit.KG,
       costPrice: 5.5,
     });
-    mockPrisma.yieldFactor.findFirst
-      .mockResolvedValueOnce({
-        id: 'f-fc',
-        kind: FactorKind.FC,
-        value: 1.1,
-        status: FactorStatus.APPROVED,
-        ingredientId: 'ing-1',
-        validFrom: null,
-        validTo: null,
-      })
-      .mockResolvedValueOnce({
-        id: 'f-fco',
-        kind: FactorKind.FCO,
-        value: 0.72,
-        status: FactorStatus.APPROVED,
-        ingredientId: 'ing-1',
-        validFrom: null,
-        validTo: null,
-      });
+    mockPrisma.yieldCatalogFactor.findUnique
+      .mockResolvedValueOnce({ id: 'f-fc', fator: 1.1 })
+      .mockResolvedValueOnce({ id: 'f-fco', fator: 0.72 });
 
     const result = await service.calculate(
       {
@@ -511,12 +493,23 @@ describe('TechnicalSheetsService — prévia de cálculo', () => {
               base: MeasurementBase.PC,
               quantity: 3.6,
               unit: Unit.KG,
+              factorId: 'f-fc',
+              fcoFactorId: 'f-fco',
             },
           ],
         },
       },
       'rest-1',
     );
+
+    expect(mockPrisma.yieldCatalogFactor.findUnique).toHaveBeenNthCalledWith(1, {
+      where: { id: 'f-fc' },
+      select: { id: true, fator: true },
+    });
+    expect(mockPrisma.yieldCatalogFactor.findUnique).toHaveBeenNthCalledWith(2, {
+      where: { id: 'f-fco' },
+      select: { id: true, fator: true },
+    });
 
     expect(result.costTotal).toBeCloseTo(19.8, 6);
     expect(result.purchaseNeeds[0].quantity).toBeCloseTo(5.5, 6);

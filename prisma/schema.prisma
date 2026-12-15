@@ -37,19 +37,6 @@ enum LeftoverPolicy {
   DISCOUNT_FROM_COST
 }
 
-enum FactorKind {
-  FC
-  FCO
-  GLOBAL
-}
-
-enum FactorStatus {
-  REFERENCE
-  MEASURED
-  APPROVED
-  INACTIVE
-}
-
 enum ProductionStatus {
   PLANNED
   IN_PROGRESS
@@ -126,8 +113,6 @@ model Restaurant {
   suppliers        Supplier[]
   purchases        Purchase[]
   technicalSheets  TechnicalSheet[]
-  yieldFactors     YieldFactor[]
-  yieldTrials      YieldTrial[]
   productionOrders ProductionOrder[]
   deviations       Deviation[]
 }
@@ -197,7 +182,6 @@ model Ingredient {
   priceHistory           IngredientPriceHistory[]
   purchases              Purchase[]
   sheetItems             SheetItem[]
-  yieldFactors           YieldFactor[]
   productionConsumptions ProductionConsumption[]
 
   @@unique([restaurantId, name])
@@ -402,7 +386,6 @@ model TechnicalSheetRevision {
   subrecipeItems   SheetItem[]       @relation("SubrecipeItems")
   steps            SheetStep[]
   allergens        SheetAllergen[]
-  yieldTrials      YieldTrial[]
   productionOrders ProductionOrder[]
 
   @@unique([sheetId, revisionNumber])
@@ -428,8 +411,8 @@ model SheetItem {
   revision          TechnicalSheetRevision  @relation("Items", fields: [revisionId], references: [id], onDelete: Cascade)
   ingredient        Ingredient?             @relation(fields: [ingredientId], references: [id])
   subrecipeRevision TechnicalSheetRevision? @relation("SubrecipeItems", fields: [subrecipeRevisionId], references: [id])
-  factor            YieldFactor?            @relation("FactorOfItem", fields: [factorId], references: [id])
-  fcoFactor         YieldFactor?            @relation("FcoFactorOfItem", fields: [fcoFactorId], references: [id])
+  factor            YieldCatalogFactor?     @relation("FactorOfItem", fields: [factorId], references: [id])
+  fcoFactor         YieldCatalogFactor?     @relation("FcoFactorOfItem", fields: [fcoFactorId], references: [id])
 
   @@index([revisionId, sortOrder])
 }
@@ -476,67 +459,130 @@ model AuditLog {
   @@index([restaurantId, entity, entityId, at])
 }
 
-model YieldFactor {
-  id            String       @id @default(cuid())
-  restaurantId  String
-  ingredientId  String?
-  kind          FactorKind
-  cut           String?
-  method        String?
-  equipment     String?
-  weighingPoint String?
-  value         Decimal      @db.Decimal(10, 6)
-  source        String?
-  sourceRef     String?
-  status        FactorStatus @default(REFERENCE)
-  sampleSize    Int?
-  validFrom     DateTime?    @db.Timestamptz(3)
-  validTo       DateTime?    @db.Timestamptz(3)
-  createdBy     String
-  approvedBy    String?
-  approvedAt    DateTime?    @db.Timestamptz(3)
-  notes         String?
-  createdAt     DateTime     @default(now()) @db.Timestamptz(3)
-
-  restaurant    Restaurant   @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
-  ingredient    Ingredient?  @relation(fields: [ingredientId], references: [id])
-  trials        YieldTrial[]
-  sheetItems    SheetItem[]  @relation("FactorOfItem")
-  fcoSheetItems SheetItem[]  @relation("FcoFactorOfItem")
-
-  @@index([restaurantId, ingredientId, method])
-  @@index([restaurantId, status])
+enum YieldBasisKind {
+  DENOMINATOR
+  NUMERATOR
 }
 
-model YieldTrial {
-  id              String   @id @default(cuid())
-  restaurantId    String
-  sheetRevisionId String?
-  ingredientId    String?
-  factorId        String?
-  lotCode         String?
-  performedAt     DateTime @db.Timestamptz(3)
-  operator        String?
-  method          String?
-  equipment       String?
-  weighingPoint   String?
-  pb              Decimal  @db.Decimal(12, 4)
-  pl              Decimal  @db.Decimal(12, 4)
-  pc              Decimal  @db.Decimal(12, 4)
-  trimmings       Decimal? @db.Decimal(12, 4)
-  broth           Decimal? @db.Decimal(12, 4)
-  fc              Decimal? @db.Decimal(10, 6)
-  fco             Decimal? @db.Decimal(10, 6)
-  globalYield     Decimal? @db.Decimal(10, 6)
-  notes           String?
-  createdAt       DateTime @default(now()) @db.Timestamptz(3)
+model YieldCategory {
+  id             String               @id @default(cuid())
+  name           String               @unique
+  foods          YieldFoodCategory[]
+  catalogFactors YieldCatalogFactor[]
+  createdAt      DateTime             @default(now()) @db.Timestamptz(3)
+}
 
-  restaurant    Restaurant              @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
-  sheetRevision TechnicalSheetRevision? @relation(fields: [sheetRevisionId], references: [id])
-  factor        YieldFactor?            @relation(fields: [factorId], references: [id])
+model YieldFood {
+  id             String               @id @default(cuid())
+  name           String               @unique
+  categories     YieldFoodCategory[]
+  catalogFactors YieldCatalogFactor[]
+  createdAt      DateTime             @default(now()) @db.Timestamptz(3)
+}
 
-  @@index([restaurantId, lotCode])
-  @@index([restaurantId, ingredientId, performedAt])
+model YieldFoodCategory {
+  foodId     String
+  categoryId String
+
+  food     YieldFood     @relation(fields: [foodId], references: [id], onDelete: Cascade)
+  category YieldCategory @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+
+  @@id([foodId, categoryId])
+  @@index([categoryId])
+}
+
+model YieldMethod {
+  id             String               @id @default(cuid())
+  name           String               @unique
+  catalogFactors YieldCatalogFactor[]
+  createdAt      DateTime             @default(now()) @db.Timestamptz(3)
+}
+
+model YieldFactorType {
+  id             String               @id @default(cuid())
+  name           String               @unique
+  catalogFactors YieldCatalogFactor[]
+  createdAt      DateTime             @default(now()) @db.Timestamptz(3)
+}
+
+model YieldSource {
+  id             String               @id @default(cuid())
+  name           String               @unique
+  url            String?
+  catalogFactors YieldCatalogFactor[]
+  createdAt      DateTime             @default(now()) @db.Timestamptz(3)
+}
+
+model YieldPresentation {
+  id             String               @id @default(cuid())
+  name           String               @unique
+  catalogFactors YieldCatalogFactor[]
+  createdAt      DateTime             @default(now()) @db.Timestamptz(3)
+}
+
+model YieldBasis {
+  id        String         @id @default(cuid())
+  kind      YieldBasisKind
+  name      String
+  createdAt DateTime       @default(now()) @db.Timestamptz(3)
+
+  denominatorFactors YieldCatalogFactor[] @relation("CatalogDenominator")
+  numeratorFactors   YieldCatalogFactor[] @relation("CatalogNumerator")
+
+  @@unique([kind, name])
+}
+
+model YieldCatalogStatus {
+  id             String               @id @default(cuid())
+  name           String               @unique
+  catalogFactors YieldCatalogFactor[]
+  createdAt      DateTime             @default(now()) @db.Timestamptz(3)
+}
+
+model YieldCatalogFactor {
+  id                   String   @id
+  categoryId           String
+  foodId               String
+  descricaoOriginal    String
+  methodId             String
+  metodoOriginal       String
+  presentationId       String
+  factorTypeId         String
+  fator                Decimal  @db.Decimal(10, 6)
+  rendimentoPercentual Decimal  @db.Decimal(10, 4)
+  fatorComResiduos     Decimal? @db.Decimal(10, 6)
+  sampleSize           Int?
+  incerteza            String?
+  minFactor            Decimal? @db.Decimal(10, 6)
+  maxFactor            Decimal? @db.Decimal(10, 6)
+  tempCentroEstudoC    String?
+  denominatorId        String
+  numeratorId          String
+  sourceId             String
+  localizador          String?
+  statusId             String
+  observacao           String?
+  isManual             Boolean  @default(false)
+  createdAt            DateTime @default(now()) @db.Timestamptz(3)
+
+  category      YieldCategory      @relation(fields: [categoryId], references: [id])
+  food          YieldFood          @relation(fields: [foodId], references: [id])
+  method        YieldMethod        @relation(fields: [methodId], references: [id])
+  presentation  YieldPresentation  @relation(fields: [presentationId], references: [id])
+  factorType    YieldFactorType    @relation(fields: [factorTypeId], references: [id])
+  denominator   YieldBasis         @relation("CatalogDenominator", fields: [denominatorId], references: [id])
+  numerator     YieldBasis         @relation("CatalogNumerator", fields: [numeratorId], references: [id])
+  source        YieldSource        @relation(fields: [sourceId], references: [id])
+  status        YieldCatalogStatus @relation(fields: [statusId], references: [id])
+  sheetItems    SheetItem[]        @relation("FactorOfItem")
+  fcoSheetItems SheetItem[]        @relation("FcoFactorOfItem")
+
+  @@index([categoryId])
+  @@index([foodId])
+  @@index([methodId])
+  @@index([factorTypeId])
+  @@index([sourceId])
+  @@index([statusId])
 }
 
 model ProductionOrder {
