@@ -168,10 +168,10 @@ describe('IngredientsService', () => {
   });
 
   describe('create', () => {
-    it('cria insumo com restaurantId, custo inicial 0 e sem fornecedor', async () => {
-      mockPrisma.ingredient.create.mockResolvedValue({ ...existingIngredient, costPrice: 0 });
+    it('cria insumo com restaurantId, estoque inicial 0, custo inicial 0 e sem fornecedor', async () => {
+      mockPrisma.ingredient.create.mockResolvedValue({ ...existingIngredient, costPrice: 0, stock: 0 });
       await service.create(
-        { name: 'Flour', unit: Unit.KG, stock: 10, minStock: 2 },
+        { name: 'Flour', unit: Unit.KG, stock: 10, minStock: 2 } as any,
         'user-1',
         'rest-1',
       );
@@ -179,7 +179,7 @@ describe('IngredientsService', () => {
         data: expect.objectContaining({
           name: 'Flour',
           unit: Unit.KG,
-          stock: 10,
+          stock: 0,
           minStock: 2,
           costPrice: 0,
           supplierId: null,
@@ -189,16 +189,16 @@ describe('IngredientsService', () => {
       expect(mockPrisma.supplier.findFirst).not.toHaveBeenCalled();
     });
 
-    it('ignora costPrice e supplierId mesmo se enviados na criação', async () => {
-      mockPrisma.ingredient.create.mockResolvedValue({ ...existingIngredient, costPrice: 0 });
+    it('ignora costPrice, supplierId e stock mesmo se enviados na criação', async () => {
+      mockPrisma.ingredient.create.mockResolvedValue({ ...existingIngredient, costPrice: 0, stock: 0 });
       await service.create(
-        { name: 'Flour', unit: Unit.KG, costPrice: 99, supplierId: 'sup-1' } as any,
+        { name: 'Flour', unit: Unit.KG, costPrice: 99, supplierId: 'sup-1', stock: 10 } as any,
         'user-1',
         'rest-1',
       );
       expect(mockPrisma.supplier.findFirst).not.toHaveBeenCalled();
       expect(mockPrisma.ingredient.create).toHaveBeenCalledWith({
-        data: expect.objectContaining({ costPrice: 0, supplierId: null }),
+        data: expect.objectContaining({ costPrice: 0, supplierId: null, stock: 0 }),
       });
     });
   });
@@ -209,24 +209,24 @@ describe('IngredientsService', () => {
       mockPrisma.ingredient.update.mockResolvedValue({ ...existingIngredient, name: 'Wheat Flour' });
       await service.update(
         'ing-1',
-        { name: 'Wheat Flour', stock: 12, minStock: 3 },
+        { name: 'Wheat Flour', minStock: 3 },
         'user-1',
         'rest-1',
       );
       expect(mockPrisma.ingredient.update).toHaveBeenCalledWith({
         where: { id: 'ing-1' },
-        data: { name: 'Wheat Flour', stock: 12, minStock: 3 },
+        data: { name: 'Wheat Flour', minStock: 3 },
       });
       expect(mockPrisma.ingredientPriceHistory.create).not.toHaveBeenCalled();
       expect(mockEventEmitter.emit).not.toHaveBeenCalled();
     });
 
-    it('ignora costPrice e supplierId no update manual do insumo', async () => {
+    it('ignora costPrice, supplierId e stock no update manual do insumo', async () => {
       mockPrisma.ingredient.findFirst.mockResolvedValue(existingIngredient);
       mockPrisma.ingredient.update.mockResolvedValue({ ...existingIngredient, name: 'Wheat Flour' });
       await service.update(
         'ing-1',
-        { name: 'Wheat Flour', costPrice: 4.0, supplierId: 'sup-1' } as any,
+        { name: 'Wheat Flour', costPrice: 4.0, supplierId: 'sup-1', stock: 12 } as any,
         'user-1',
         'rest-1',
       );
