@@ -102,9 +102,10 @@ roteiro), **Usabilidade** (funciona, mas atrapalha) ou **Sugestão**
 - **O que esperava:** os valores conferem com o cenário (aderência 0.9166… =
   91,7%), mas a leitura seria mais direta com vírgula decimal e percentual.
 - **Gravidade:** Usabilidade
-- **Triagem:** Follow-up (mudar o formato do CSV altera o contrato de exportação
-  e os testes de exportação; não bloqueia o piloto)
-- **Commit de correção:** —
+- **Triagem:** Corrigir nesta fase (resolvido no ciclo do motor de cálculo)
+- **Resolução:** exportações CSV da ficha e do lote passam a usar vírgula
+  decimal, BRL com 2 casas e percentual na aderência (pt-BR).
+- **Commit de correção:** `4baaf87` (ficha) e `ff15bf8` (lote)
 
 ## Resultado do dry-run (2026-12-14)
 
