@@ -1,0 +1,10 @@
+node_modules
+dist
+.git
+.worktrees
+.env
+.env.*
+*.db
+*.db-*
+coverage
+.DS_Store
