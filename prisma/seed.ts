@@ -10,6 +10,8 @@ import {
   RevisionStatus,
   SheetItemKind,
   MeasurementBase,
+  YieldMode,
+  YieldRole,
 } from '@prisma/client';
 import { PrismaPg } from '@prisma/adapter-pg';
 import * as bcrypt from 'bcryptjs';
@@ -484,6 +486,223 @@ async function main() {
     },
   });
   console.log('Technical sheet PROT-001: seeded');
+
+  // Exemplo do arroz — seções 11 e 12 do caderno técnico v2.0.
+  const moinho = await prisma.supplier.findFirstOrThrow({
+    where: { restaurantId: restaurant1.id, name: 'Moinho' },
+  });
+  const sal = await prisma.ingredient.findFirstOrThrow({
+    where: { restaurantId: restaurant1.id, name: 'Sal' },
+  });
+  const distribuidor = await prisma.supplier.create({
+    data: {
+      restaurantId: restaurant1.id,
+      name: 'Distribuidor',
+      contactName: 'Distribuidor',
+      country: 'Brasil',
+      address: 'Rua das Indústrias, 100',
+      city: 'São Paulo',
+      state: 'SP',
+    },
+  });
+
+  const arrozCru = await prisma.ingredient.create({
+    data: {
+      restaurantId: restaurant1.id,
+      name: 'Arroz cru',
+      unit: Unit.KG,
+      costPrice: 6.0,
+      supplierId: moinho.id,
+      stock: 7,
+      minStock: 2,
+    },
+  });
+  const aguaPreparo = await prisma.ingredient.create({
+    data: {
+      restaurantId: restaurant1.id,
+      name: 'Água de preparo',
+      unit: Unit.L,
+      costPrice: 0,
+      supplierId: null,
+      stock: 0,
+      minStock: 0,
+    },
+  });
+  const oleo = await prisma.ingredient.create({
+    data: {
+      restaurantId: restaurant1.id,
+      name: 'Óleo',
+      unit: Unit.L,
+      costPrice: 8.0,
+      supplierId: distribuidor.id,
+      stock: 1,
+      minStock: 0,
+    },
+  });
+
+  const arrozNeededAt = new Date();
+  await prisma.purchase.create({
+    data: {
+      restaurantId: restaurant1.id,
+      ingredientId: arrozCru.id,
+      supplierId: moinho.id,
+      quantity: 7,
+      unit: Unit.KG,
+      unitPrice: 6.0,
+      totalValue: 42.0,
+      purchasedAt: arrozNeededAt,
+      source: PurchaseSource.MANUAL,
+      notes:
+        'Saldo inicial de exemplo — lote A 2,000 kg + lote B 5,000 kg (seção 14 do caderno técnico v2.0). Preço R$ 6,00/kg.',
+      createdBy: chef.id,
+    },
+  });
+  await prisma.ingredientPriceHistory.create({
+    data: {
+      ingredientId: arrozCru.id,
+      supplierId: moinho.id,
+      price: 6.0,
+      changedBy: chef.id,
+    },
+  });
+  await prisma.purchase.create({
+    data: {
+      restaurantId: restaurant1.id,
+      ingredientId: oleo.id,
+      supplierId: distribuidor.id,
+      quantity: 1,
+      unit: Unit.L,
+      unitPrice: 8.0,
+      totalValue: 8.0,
+      purchasedAt: arrozNeededAt,
+      source: PurchaseSource.MANUAL,
+      notes: 'Entrada de exemplo — R$ 8,00/L (seção 11 do caderno técnico v2.0).',
+      createdBy: chef.id,
+    },
+  });
+  await prisma.ingredientPriceHistory.create({
+    data: {
+      ingredientId: oleo.id,
+      supplierId: distribuidor.id,
+      price: 8.0,
+      changedBy: chef.id,
+    },
+  });
+
+  const arrozProduct = await prisma.product.create({
+    data: {
+      restaurantId: restaurant1.id,
+      name: 'Arroz branco cozido',
+      description:
+        'SKU PRD-ARR-001 — Ficha técnica FT-ARR-001 v1 (rendimento 2,800 kg / 28 porções de 100 g).',
+      salePrice: 0,
+      preparationTime: 15,
+      recipeItems: {
+        create: [
+          { ingredientId: arrozCru.id, quantity: 1, unit: Unit.KG },
+          { ingredientId: aguaPreparo.id, quantity: 2, unit: Unit.L },
+          { ingredientId: oleo.id, quantity: 0.03, unit: Unit.L },
+          { ingredientId: sal.id, quantity: 0.01, unit: Unit.KG },
+        ],
+      },
+    },
+  });
+
+  const riceApprovedAt = new Date();
+  await prisma.technicalSheet.create({
+    data: {
+      restaurantId: restaurant1.id,
+      code: 'FT-ARR-001',
+      name: 'Arroz branco cozido',
+      commercialName: 'Arroz branco cozido',
+      productId: arrozProduct.id,
+      revisions: {
+        create: {
+          revisionNumber: 1,
+          status: RevisionStatus.APPROVED,
+          yieldMode: YieldMode.COMPONENT,
+          yieldWeight: 2.8,
+          yieldUnit: Unit.KG,
+          standardPortion: 100,
+          portionUnit: Unit.G,
+          plannedPortions: 28,
+          createdBy: chef.id,
+          approvedBy: chef.id,
+          approvedAt: riceApprovedAt,
+          validFrom: riceApprovedAt,
+          changeReason:
+            'Versão inicial — exemplo da seção 11 do Caderno Técnico v2.0',
+          notes:
+            'Exemplo simulado do Caderno Técnico v2.0 (seção 11). Arroz cru: 1,000 kg PL, FC 1, FCo 2,80 (hipótese de planejamento informada pelo Chef; homologar por método e lote). Água de preparo: auxiliar de processo (hidratação já está no PC do arroz). Óleo e sal: ingredientes de processo incluídos na fronteira do PC medido.',
+          items: {
+            create: [
+              {
+                sortOrder: 0,
+                kind: SheetItemKind.INGREDIENT,
+                ingredientId: arrozCru.id,
+                base: MeasurementBase.PL,
+                quantity: 1,
+                unit: Unit.KG,
+                yieldRole: YieldRole.CONTRIBUTING,
+                fc: 1,
+                fco: 2.8,
+              },
+              {
+                sortOrder: 1,
+                kind: SheetItemKind.INGREDIENT,
+                ingredientId: aguaPreparo.id,
+                base: MeasurementBase.DIRECT,
+                quantity: 2,
+                unit: Unit.L,
+                yieldRole: YieldRole.AUXILIARY,
+              },
+              {
+                sortOrder: 2,
+                kind: SheetItemKind.INGREDIENT,
+                ingredientId: oleo.id,
+                base: MeasurementBase.DIRECT,
+                quantity: 0.03,
+                unit: Unit.L,
+                yieldRole: YieldRole.INCORPORATED,
+              },
+              {
+                sortOrder: 3,
+                kind: SheetItemKind.INGREDIENT,
+                ingredientId: sal.id,
+                base: MeasurementBase.DIRECT,
+                quantity: 0.01,
+                unit: Unit.KG,
+                yieldRole: YieldRole.INCORPORATED,
+              },
+            ],
+          },
+          steps: {
+            create: [
+              {
+                sortOrder: 0,
+                procedure:
+                  'Conferir insumos, pesar conforme ficha e registrar lotes.',
+              },
+              {
+                sortOrder: 1,
+                procedure: 'Preparar arroz com técnica aprovada.',
+              },
+              {
+                sortOrder: 2,
+                procedure: 'Pesar após ponto de descanso definido.',
+              },
+              {
+                sortOrder: 3,
+                procedure: 'Porcionar e registrar sobras.',
+              },
+            ],
+          },
+          allergens: { create: [] },
+        },
+      },
+    },
+  });
+  console.log('Technical sheet FT-ARR-001: seeded');
 
   const catalog = await seedYieldCatalog(prisma);
   console.log(
