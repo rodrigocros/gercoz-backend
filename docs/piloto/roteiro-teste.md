@@ -1,6 +1,6 @@
 # Roteiro de teste do piloto — Chef
 
-**Ambiente:** https://gercoz.my-buh.com
+**Ambiente:** https://my-buh.com (domínio provisório até a compra do domínio oficial)
 **Login:** chef@demo.com / chef123
 **Empresa:** Portela
 **Tempo estimado:** 40–50 minutos
@@ -17,7 +17,7 @@ tela for diferente, anote na tabela do final.
 
 ## 1. Entrar e escolher a empresa
 
-- [ ] Abrir `https://gercoz.my-buh.com/auth`.
+- [ ] Abrir `https://my-buh.com/auth`.
   - Esperado: a página carrega com o card de login estilizado (não é só texto
     sem formatação).
 - [ ] Informar **Email** `chef@demo.com` e **Senha** `chef123`, clicar em
