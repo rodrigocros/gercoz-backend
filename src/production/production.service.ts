@@ -4,9 +4,11 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { Prisma, ProductionStatus, RevisionStatus } from '@prisma/client';
+import { Prisma, ProductionStatus, RevisionStatus, Unit } from '@prisma/client';
 import { PrismaService } from '../common/prisma.service';
 import { convertQuantity, CalculationError } from '../technical-sheets/calculation/units';
+import { TechnicalSheetsService } from '../technical-sheets/technical-sheets.service';
+import type { SheetTotals } from '../technical-sheets/technical-sheets.types';
 import { CloseProductionOrderDto } from './dto/close-production-order.dto';
 import { CorrectProductionOrderDto } from './dto/correct-production-order.dto';
 import { CreateConsumptionDto } from './dto/create-consumption.dto';
@@ -53,9 +55,25 @@ type ConsumptionWithIngredient = Prisma.ProductionConsumptionGetPayload<{
   include: { ingredient: { select: { id: true; name: true; unit: true } } };
 }>;
 
+const LEFTOVER_EPSILON = 1e-9;
+const META_EPSILON = 1e-6;
+
+function snapNearZero(value: number): number {
+  return Math.abs(value) < LEFTOVER_EPSILON ? 0 : value;
+}
+
+type RevisionPortionFields = {
+  yieldUnit: Unit;
+  standardPortion: Prisma.Decimal | number | null;
+  portionUnit: Unit;
+};
+
 @Injectable()
 export class ProductionService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly technicalSheets: TechnicalSheetsService,
+  ) {}
 
   async create(
     dto: CreateProductionOrderDto,
@@ -67,6 +85,10 @@ export class ProductionService {
       include: ORDER_INCLUDE,
     });
     if (existing) return this.toDetail(existing);
+
+    if (dto.plannedPortions !== undefined && dto.plannedWeight !== undefined) {
+      throw new BadRequestException('Informe porções ou peso, mas não ambos');
+    }
 
     const revision = await this.prisma.technicalSheetRevision.findFirst({
       where: { id: dto.sheetRevisionId, sheet: { restaurantId } },
@@ -80,6 +102,29 @@ export class ProductionService {
       throw new ConflictException('Revisão não está aprovada e vigente');
     }
 
+    const target =
+      dto.plannedPortions !== undefined
+        ? { plannedPortions: dto.plannedPortions }
+        : dto.plannedWeight !== undefined
+          ? { plannedWeight: dto.plannedWeight }
+          : undefined;
+    const totals = await this.technicalSheets.calculateRevisionTotals(
+      dto.sheetRevisionId,
+      restaurantId,
+      target,
+    );
+    const scale = totals.scale;
+    const packagingCost =
+      dto.packagingCost ??
+      (revision.packagingCost === null
+        ? 0
+        : Number(revision.packagingCost) * scale);
+    const otherCosts =
+      dto.otherCosts ??
+      (revision.otherCosts === null
+        ? 0
+        : Number(revision.otherCosts) * scale);
+
     try {
       const order = await this.prisma.productionOrder.create({
         data: {
@@ -88,10 +133,10 @@ export class ProductionService {
           code: dto.code,
           sheetRevisionId: dto.sheetRevisionId,
           status: ProductionStatus.PLANNED,
-          plannedWeight: dto.plannedWeight ?? revision.yieldWeight,
-          plannedPortions: dto.plannedPortions ?? revision.plannedPortions,
-          packagingCost: dto.packagingCost ?? null,
-          otherCosts: dto.otherCosts ?? null,
+          plannedWeight: totals.targetUseful,
+          plannedPortions: totals.plannedPortions,
+          packagingCost,
+          otherCosts,
           equipment: dto.equipment ?? null,
           program: dto.program ?? null,
           gn: dto.gn ?? null,
@@ -163,6 +208,123 @@ export class ProductionService {
     restaurantId: string,
   ): Promise<ProductionOrderDetail> {
     return this.prisma.$transaction(async (tx) => {
+      const order = await tx.productionOrder.findFirst({
+        where: { id, restaurantId },
+        include: { sheetRevision: true },
+      });
+      if (!order) throw new NotFoundException('Lote não encontrado');
+      if (order.status !== ProductionStatus.PLANNED) {
+        throw new ConflictException(
+          'Lote alterado por outro usuário ou fora do status planejado',
+        );
+      }
+      if (order.version !== dto.version) {
+        throw new ConflictException(
+          'Lote alterado por outro usuário ou fora do status planejado',
+        );
+      }
+
+      const hasMeta =
+        dto.plannedWeight !== undefined || dto.plannedPortions !== undefined;
+      let plannedWeight: number | null = null;
+      let plannedPortions: number | null = null;
+      let scaleRatio: number | null = null;
+
+      if (hasMeta) {
+        let totals: SheetTotals;
+
+        if (
+          dto.plannedWeight !== undefined &&
+          dto.plannedPortions !== undefined
+        ) {
+          const revision = order.sheetRevision;
+          if (
+            revision.standardPortion === null ||
+            !(Number(revision.standardPortion) > 0)
+          ) {
+            throw new BadRequestException(
+              'Porção padrão da revisão é obrigatória para informar peso e porções juntos',
+            );
+          }
+          totals = await this.technicalSheets.calculateRevisionTotals(
+            order.sheetRevisionId,
+            restaurantId,
+            { plannedWeight: dto.plannedWeight },
+          );
+          let portionedWeight: number;
+          try {
+            portionedWeight = convertQuantity(
+              dto.plannedPortions * Number(revision.standardPortion),
+              revision.portionUnit,
+              revision.yieldUnit,
+            );
+          } catch (error) {
+            if (error instanceof CalculationError) {
+              throw new BadRequestException(error.message);
+            }
+            throw error;
+          }
+          if (Math.abs(dto.plannedWeight - portionedWeight) > META_EPSILON) {
+            throw new BadRequestException(
+              'Peso e porções planejados não são consistentes com a porção padrão',
+            );
+          }
+          plannedWeight = totals.targetUseful;
+          plannedPortions = dto.plannedPortions;
+        } else if (dto.plannedWeight !== undefined) {
+          totals = await this.technicalSheets.calculateRevisionTotals(
+            order.sheetRevisionId,
+            restaurantId,
+            { plannedWeight: dto.plannedWeight },
+          );
+          plannedWeight = totals.targetUseful;
+          plannedPortions = totals.plannedPortions;
+        } else {
+          totals = await this.technicalSheets.calculateRevisionTotals(
+            order.sheetRevisionId,
+            restaurantId,
+            { plannedPortions: dto.plannedPortions! },
+          );
+          plannedWeight = totals.targetUseful;
+          plannedPortions = dto.plannedPortions!;
+        }
+
+        const baseYield = totals.yieldWeight;
+        const currentWeight = this.numberOrNull(order.plannedWeight);
+        const oldScale =
+          currentWeight !== null &&
+          baseYield !== null &&
+          baseYield > 0
+            ? currentWeight / baseYield
+            : 1;
+        scaleRatio = oldScale > 0 ? totals.scale / oldScale : totals.scale;
+      }
+
+      const data: Prisma.ProductionOrderUpdateManyMutationInput = {
+        ...(hasMeta ? { plannedWeight, plannedPortions } : {}),
+        ...(dto.packagingCost !== undefined
+          ? { packagingCost: dto.packagingCost }
+          : hasMeta &&
+              scaleRatio !== null &&
+              order.packagingCost !== null
+            ? { packagingCost: Number(order.packagingCost) * scaleRatio }
+            : {}),
+        ...(dto.otherCosts !== undefined
+          ? { otherCosts: dto.otherCosts }
+          : hasMeta && scaleRatio !== null && order.otherCosts !== null
+            ? { otherCosts: Number(order.otherCosts) * scaleRatio }
+            : {}),
+        ...(dto.equipment !== undefined ? { equipment: dto.equipment } : {}),
+        ...(dto.program !== undefined ? { program: dto.program } : {}),
+        ...(dto.gn !== undefined ? { gn: dto.gn } : {}),
+        ...(dto.batches !== undefined ? { batches: dto.batches } : {}),
+        ...(dto.shift !== undefined ? { shift: dto.shift } : {}),
+        ...(dto.team !== undefined ? { team: dto.team } : {}),
+        ...(dto.startAt !== undefined ? { startAt: new Date(dto.startAt) } : {}),
+        ...(dto.notes !== undefined ? { notes: dto.notes } : {}),
+        version: { increment: 1 },
+      };
+
       const result = await tx.productionOrder.updateMany({
         where: {
           id,
@@ -170,18 +332,10 @@ export class ProductionService {
           status: ProductionStatus.PLANNED,
           version: dto.version,
         },
-        data: {
-          ...this.planningData(dto),
-          version: { increment: 1 },
-        },
+        data,
       });
 
       if (result.count === 0) {
-        const exists = await tx.productionOrder.findFirst({
-          where: { id, restaurantId },
-          select: { id: true },
-        });
-        if (!exists) throw new NotFoundException('Lote não encontrado');
         throw new ConflictException(
           'Lote alterado por outro usuário ou fora do status planejado',
         );
@@ -433,9 +587,6 @@ export class ProductionService {
       ...(dto.rejectedPortions !== undefined
         ? { rejectedPortions: dto.rejectedPortions }
         : {}),
-      ...(dto.leftoverWeight !== undefined
-        ? { leftoverWeight: dto.leftoverWeight }
-        : {}),
       ...(dto.leftoverDestination !== undefined
         ? { leftoverDestination: dto.leftoverDestination }
         : {}),
@@ -472,6 +623,39 @@ export class ProductionService {
     };
   }
 
+  private computeLeftoverWeight(
+    actualWeight: number,
+    actualPortions: number,
+    revision: RevisionPortionFields,
+  ): number {
+    if (
+      revision.standardPortion === null ||
+      !(Number(revision.standardPortion) > 0)
+    ) {
+      throw new BadRequestException(
+        'Porção padrão da revisão deve ser maior que zero',
+      );
+    }
+    let portionedWeight: number;
+    try {
+      portionedWeight = convertQuantity(
+        actualPortions * Number(revision.standardPortion),
+        revision.portionUnit,
+        revision.yieldUnit,
+      );
+    } catch (error) {
+      if (error instanceof CalculationError) {
+        throw new BadRequestException(error.message);
+      }
+      throw error;
+    }
+    const raw = actualWeight - portionedWeight;
+    if (raw < -LEFTOVER_EPSILON) {
+      throw new BadRequestException('Sobra não pode ser negativa');
+    }
+    return snapNearZero(raw);
+  }
+
   async close(
     id: string,
     dto: CloseProductionOrderDto,
@@ -481,17 +665,21 @@ export class ProductionService {
     return this.prisma.$transaction(async (tx) => {
       const order = await tx.productionOrder.findFirst({
         where: { id, restaurantId },
-        select: { id: true, status: true, endAt: true },
+        include: { sheetRevision: true },
       });
       if (!order) throw new NotFoundException('Lote não encontrado');
       if (order.status !== ProductionStatus.IN_PROGRESS) {
         throw new ConflictException('Só é possível fechar um lote em andamento');
       }
-      if (dto.actualWeight === undefined && dto.actualPortions === undefined) {
-        throw new BadRequestException('Informe peso ou porções realizadas');
+      if (
+        dto.actualWeight === undefined ||
+        dto.actualPortions === undefined
+      ) {
+        throw new BadRequestException(
+          'Informe peso e porções reais para fechar o lote',
+        );
       }
       if (
-        dto.actualPortions !== undefined &&
         dto.rejectedPortions !== undefined &&
         dto.rejectedPortions > dto.actualPortions
       ) {
@@ -500,11 +688,18 @@ export class ProductionService {
         );
       }
 
+      const leftoverWeight = this.computeLeftoverWeight(
+        dto.actualWeight,
+        dto.actualPortions,
+        order.sheetRevision,
+      );
+
       const now = new Date();
       const result = await tx.productionOrder.updateMany({
         where: { id, restaurantId, status: ProductionStatus.IN_PROGRESS },
         data: {
           ...this.closeData(dto),
+          leftoverWeight,
           status: ProductionStatus.CLOSED,
           closedBy: userId,
           closedAt: now,
@@ -540,6 +735,24 @@ export class ProductionService {
         throw new ConflictException('Lote alterado por outro usuário');
       }
 
+      const weightChanged =
+        dto.actualWeight !== undefined || dto.actualPortions !== undefined;
+      let computedLeftover: number | undefined;
+      if (weightChanged) {
+        const newWeight = dto.actualWeight ?? this.numberOrNull(order.actualWeight);
+        const newPortions = dto.actualPortions ?? order.actualPortions;
+        if (newWeight === null || newPortions === null) {
+          throw new BadRequestException(
+            'Informe peso e porções reais para calcular a sobra',
+          );
+        }
+        computedLeftover = this.computeLeftoverWeight(
+          newWeight,
+          newPortions,
+          order.sheetRevision,
+        );
+      }
+
       const before = this.auditSnapshot(order);
       const result = await tx.productionOrder.updateMany({
         where: {
@@ -550,6 +763,9 @@ export class ProductionService {
         },
         data: {
           ...this.closeData(dto),
+          ...(computedLeftover !== undefined
+            ? { leftoverWeight: computedLeftover }
+            : {}),
           ...(dto.equipment !== undefined ? { equipment: dto.equipment } : {}),
           ...(dto.program !== undefined ? { program: dto.program } : {}),
           ...(dto.gn !== undefined ? { gn: dto.gn } : {}),
@@ -585,31 +801,6 @@ export class ProductionService {
 
       return this.toDetail(updated);
     });
-  }
-
-  private planningData(
-    dto: UpdateProductionOrderDto,
-  ): Prisma.ProductionOrderUpdateManyMutationInput {
-    return {
-      ...(dto.plannedWeight !== undefined
-        ? { plannedWeight: dto.plannedWeight }
-        : {}),
-      ...(dto.plannedPortions !== undefined
-        ? { plannedPortions: dto.plannedPortions }
-        : {}),
-      ...(dto.packagingCost !== undefined
-        ? { packagingCost: dto.packagingCost }
-        : {}),
-      ...(dto.otherCosts !== undefined ? { otherCosts: dto.otherCosts } : {}),
-      ...(dto.equipment !== undefined ? { equipment: dto.equipment } : {}),
-      ...(dto.program !== undefined ? { program: dto.program } : {}),
-      ...(dto.gn !== undefined ? { gn: dto.gn } : {}),
-      ...(dto.batches !== undefined ? { batches: dto.batches } : {}),
-      ...(dto.shift !== undefined ? { shift: dto.shift } : {}),
-      ...(dto.team !== undefined ? { team: dto.team } : {}),
-      ...(dto.startAt !== undefined ? { startAt: new Date(dto.startAt) } : {}),
-      ...(dto.notes !== undefined ? { notes: dto.notes } : {}),
-    };
   }
 
   private async reloadDetail(
@@ -690,6 +881,7 @@ export class ProductionService {
         status: order.sheetRevision.status,
         yieldWeight: this.numberOrNull(order.sheetRevision.yieldWeight),
         yieldUnit: order.sheetRevision.yieldUnit,
+        yieldMode: order.sheetRevision.yieldMode,
         standardPortion: this.numberOrNull(order.sheetRevision.standardPortion),
         portionUnit: order.sheetRevision.portionUnit,
         plannedPortions: order.sheetRevision.plannedPortions,

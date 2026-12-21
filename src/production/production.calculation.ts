@@ -1,5 +1,5 @@
 import { LeftoverPolicy, Unit } from '@prisma/client';
-import { costPerPortion } from '../technical-sheets/calculation/cost';
+import { costAssignedToPortions } from '../technical-sheets/calculation/cost';
 import {
   adherence,
   deviationPortions,
@@ -42,11 +42,14 @@ export interface LotSummary {
   conformingPortions: number | null;
   adherence: number | null;
   deviationPortions: number | null;
+  usefulWeight: number | null;
   leftoverWeight: number | null;
   leftoverValue: number;
   costTotal: number;
   costComplete: boolean;
   missingPrices: string[];
+  costPerKgUseful: number | null;
+  costAssignedToPortions: number | null;
   costPerPortion: number | null;
 }
 
@@ -117,21 +120,25 @@ export function summarizeLot(input: LotSummaryInput): LotSummary {
       ? deviationPortions(input.actualPortions, input.plannedPortions)
       : null;
 
+  const usefulWeight = input.actualWeight ?? input.plannedWeight;
+  const costPerKgUseful =
+    usefulWeight !== null && usefulWeight > 0
+      ? costTotal / usefulWeight
+      : null;
   const leftoverValue =
     input.leftoverWeight !== null &&
-    input.actualWeight !== null &&
-    input.actualWeight > 0
-      ? input.leftoverWeight * (costTotal / input.actualWeight)
+    input.leftoverWeight > 0 &&
+    costPerKgUseful !== null
+      ? input.leftoverWeight * costPerKgUseful
       : 0;
-
+  const assigned = costAssignedToPortions(
+    costTotal,
+    input.leftoverPolicy,
+    leftoverValue,
+  );
   const perPortion =
     conformingPortions !== null && conformingPortions > 0
-      ? costPerPortion(
-          costTotal,
-          conformingPortions,
-          input.leftoverPolicy,
-          leftoverValue,
-        )
+      ? assigned / conformingPortions
       : null;
 
   return {
@@ -143,11 +150,14 @@ export function summarizeLot(input: LotSummaryInput): LotSummary {
     conformingPortions,
     adherence: adherenceValue,
     deviationPortions: deviationValue,
+    usefulWeight,
     leftoverWeight: input.leftoverWeight,
     leftoverValue,
     costTotal,
     costComplete,
     missingPrices,
+    costPerKgUseful,
+    costAssignedToPortions: assigned,
     costPerPortion: perPortion,
   };
 }

@@ -45,6 +45,7 @@ export interface ProductionOrderDetail {
     status: RevisionStatus;
     yieldWeight: number | null;
     yieldUnit: Unit;
+    yieldMode?: 'FORMULATION' | 'COMPONENT';
     standardPortion: number | null;
     portionUnit: Unit;
     plannedPortions: number | null;

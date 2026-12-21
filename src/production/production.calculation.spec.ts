@@ -88,13 +88,25 @@ describe('summarizeLot', () => {
     ...overrides,
   });
 
-  it('calcula aderência, desvio e custo por porção do cenário do spec', () => {
+  it('calcula aderência, desvio, custo/kg útil e custo por porção do cenário do spec', () => {
     const summary = summarizeLot(base());
 
     expect(summary.adherence).toBeCloseTo(22 / 24, 10);
     expect(summary.deviationPortions).toBe(-2);
     expect(summary.conformingPortions).toBe(22);
+    expect(summary.usefulWeight).toBe(3300);
+    expect(summary.costPerKgUseful).toBeCloseTo(200 / 3300, 10);
+    expect(summary.costAssignedToPortions).toBeCloseTo(200, 10);
     expect(summary.costPerPortion).toBeCloseTo(200 / 22, 10);
+  });
+
+  it('usa plannedWeight como rendimento útil quando não há peso real', () => {
+    const summary = summarizeLot(
+      base({ actualWeight: null, actualPortions: null }),
+    );
+
+    expect(summary.usefulWeight).toBe(3600);
+    expect(summary.costPerKgUseful).toBeCloseTo(200 / 3600, 10);
   });
 
   it('usa porções conformes descontando rejeitadas', () => {
@@ -115,21 +127,29 @@ describe('summarizeLot', () => {
     expect(summary.costPerPortion).toBeNull();
   });
 
-  it('abate a sobra só em DISCOUNT_FROM_COST', () => {
-    const discounted = summarizeLot(
-      base({
-        leftoverWeight: 300,
-        leftoverPolicy: LeftoverPolicy.DISCOUNT_FROM_COST,
-      }),
-    );
-    expect(discounted.leftoverValue).toBeCloseTo(300 * (200 / 3300), 10);
-    expect(discounted.costPerPortion).toBeCloseTo(
-      (200 - 300 * (200 / 3300)) / 22,
-      10,
-    );
+  it('LEFTOVER_SEPARATE e DISCOUNT_FROM_COST abatem o valor da sobra', () => {
+    const leftoverValue = 300 * (200 / 3300);
+    for (const policy of [
+      LeftoverPolicy.LEFTOVER_SEPARATE,
+      LeftoverPolicy.DISCOUNT_FROM_COST,
+    ]) {
+      const discounted = summarizeLot(
+        base({ leftoverWeight: 300, leftoverPolicy: policy }),
+      );
+      expect(discounted.leftoverValue).toBeCloseTo(leftoverValue, 10);
+      expect(discounted.costAssignedToPortions).toBeCloseTo(
+        200 - leftoverValue,
+        10,
+      );
+      expect(discounted.costPerPortion).toBeCloseTo(
+        (200 - leftoverValue) / 22,
+        10,
+      );
+    }
 
     const allToPortions = summarizeLot(base({ leftoverWeight: 300 }));
-    expect(allToPortions.leftoverValue).toBeCloseTo(300 * (200 / 3300), 10);
+    expect(allToPortions.leftoverValue).toBeCloseTo(leftoverValue, 10);
+    expect(allToPortions.costAssignedToPortions).toBeCloseTo(200, 10);
     expect(allToPortions.costPerPortion).toBeCloseTo(200 / 22, 10);
   });
 

@@ -13,16 +13,20 @@ import {
   Unit,
 } from '@prisma/client';
 import { PrismaService } from '../common/prisma.service';
+import { TechnicalSheetsService } from '../technical-sheets/technical-sheets.service';
 import { ProductionService } from './production.service';
 
 const revisionFixture = {
   id: 'rev-1',
+  packagingCost: new Prisma.Decimal('5'),
+  otherCosts: new Prisma.Decimal('2'),
   sheetId: 'sheet-1',
   revisionNumber: 1,
   status: RevisionStatus.APPROVED,
   supersededAt: null,
   yieldWeight: new Prisma.Decimal('3.6'),
   yieldUnit: Unit.KG,
+  yieldMode: 'FORMULATION',
   standardPortion: new Prisma.Decimal('150'),
   portionUnit: Unit.G,
   plannedPortions: 24,
@@ -77,6 +81,35 @@ const mockPrisma = {
   technicalSheetRevision: { findFirst: jest.fn() },
 };
 
+const mockTechnicalSheets = {
+  calculateRevisionTotals: jest.fn(),
+};
+
+const totalsFixture = (overrides: Record<string, unknown> = {}) => ({
+  targetUseful: 3.6,
+  usefulWeight: 3.6,
+  scale: 1,
+  yieldMode: 'FORMULATION',
+  yieldWeight: 3.6,
+  yieldUnit: Unit.KG,
+  standardPortion: 150,
+  portionUnit: Unit.G,
+  plannedPortions: 24,
+  leftover: 0,
+  leftoverValue: 0,
+  costTotal: 200,
+  costComplete: true,
+  costPerKgUseful: 200 / 3.6,
+  costAssignedToPortions: 200,
+  costPerPortion: 200 / 24,
+  packagingCost: 5,
+  otherCosts: 2,
+  purchaseNeeds: [],
+  missingPrices: [],
+  items: [],
+  ...overrides,
+});
+
 describe('ProductionService — criação e leitura', () => {
   let service: ProductionService;
 
@@ -86,15 +119,19 @@ describe('ProductionService — criação e leitura', () => {
       providers: [
         ProductionService,
         { provide: PrismaService, useValue: mockPrisma },
+        { provide: TechnicalSheetsService, useValue: mockTechnicalSheets },
       ],
     }).compile();
     service = module.get(ProductionService);
   });
 
-  it('cria lote herdando o planejado da revisão', async () => {
+  it('cria lote herdando rendimento, porções e custos escalados da revisão', async () => {
     mockPrisma.productionOrder.findFirst.mockResolvedValue(null);
     mockPrisma.technicalSheetRevision.findFirst.mockResolvedValue(
       revisionFixture,
+    );
+    mockTechnicalSheets.calculateRevisionTotals.mockResolvedValue(
+      totalsFixture(),
     );
     mockPrisma.productionOrder.create.mockResolvedValue(orderFixture());
 
@@ -104,6 +141,11 @@ describe('ProductionService — criação e leitura', () => {
       'rest-1',
     );
 
+    expect(mockTechnicalSheets.calculateRevisionTotals).toHaveBeenCalledWith(
+      'rev-1',
+      'rest-1',
+      undefined,
+    );
     expect(mockPrisma.productionOrder.create).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({
@@ -111,8 +153,10 @@ describe('ProductionService — criação e leitura', () => {
           code: 'LOTE-1',
           sheetRevisionId: 'rev-1',
           status: ProductionStatus.PLANNED,
-          plannedWeight: new Prisma.Decimal('3.6'),
+          plannedWeight: 3.6,
           plannedPortions: 24,
+          packagingCost: 5,
+          otherCosts: 2,
           createdBy: 'user-1',
         }),
       }),
@@ -121,15 +165,75 @@ describe('ProductionService — criação e leitura', () => {
     expect(result.plannedWeight).toBe(3.6);
   });
 
-  it('usa o planejado explícito do DTO quando informado', async () => {
+  it('cria lote por porções usando a prévia escalada e herda custos escalados', async () => {
     mockPrisma.productionOrder.findFirst.mockResolvedValue(null);
     mockPrisma.technicalSheetRevision.findFirst.mockResolvedValue(
       revisionFixture,
     );
+    mockTechnicalSheets.calculateRevisionTotals.mockResolvedValue(
+      totalsFixture({
+        targetUseful: 4.5,
+        plannedPortions: 30,
+        scale: 1.25,
+        packagingCost: 6.25,
+        otherCosts: 2.5,
+      }),
+    );
+    mockPrisma.productionOrder.create.mockResolvedValue(
+      orderFixture({
+        plannedWeight: new Prisma.Decimal('4.5'),
+        plannedPortions: 30,
+        packagingCost: new Prisma.Decimal('6.25'),
+        otherCosts: new Prisma.Decimal('2.5'),
+      }),
+    );
+
+    const result = await service.create(
+      {
+        code: 'LOTE-1',
+        sheetRevisionId: 'rev-1',
+        plannedPortions: 30,
+      },
+      'user-1',
+      'rest-1',
+    );
+
+    expect(mockTechnicalSheets.calculateRevisionTotals).toHaveBeenCalledWith(
+      'rev-1',
+      'rest-1',
+      { plannedPortions: 30 },
+    );
+    expect(mockPrisma.productionOrder.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          plannedWeight: 4.5,
+          plannedPortions: 30,
+          packagingCost: 6.25,
+          otherCosts: 2.5,
+        }),
+      }),
+    );
+    expect(result.plannedPortions).toBe(30);
+  });
+
+  it('cria lote por peso usando porções e custos calculados na prévia', async () => {
+    mockPrisma.productionOrder.findFirst.mockResolvedValue(null);
+    mockPrisma.technicalSheetRevision.findFirst.mockResolvedValue(
+      revisionFixture,
+    );
+    mockTechnicalSheets.calculateRevisionTotals.mockResolvedValue(
+      totalsFixture({
+        targetUseful: 5,
+        plannedPortions: 33,
+        scale: 5 / 3.6,
+        packagingCost: 5 * (5 / 3.6),
+        otherCosts: 2 * (5 / 3.6),
+      }),
+    );
     mockPrisma.productionOrder.create.mockResolvedValue(
       orderFixture({
         plannedWeight: new Prisma.Decimal('5'),
-        plannedPortions: 30,
+        plannedPortions: 33,
       }),
     );
 
@@ -138,7 +242,42 @@ describe('ProductionService — criação e leitura', () => {
         code: 'LOTE-1',
         sheetRevisionId: 'rev-1',
         plannedWeight: 5,
-        plannedPortions: 30,
+      },
+      'user-1',
+      'rest-1',
+    );
+
+    expect(mockTechnicalSheets.calculateRevisionTotals).toHaveBeenCalledWith(
+      'rev-1',
+      'rest-1',
+      { plannedWeight: 5 },
+    );
+    expect(mockPrisma.productionOrder.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          plannedWeight: 5,
+          plannedPortions: 33,
+        }),
+      }),
+    );
+  });
+
+  it('respeita overrides de embalagem e outros custos no DTO', async () => {
+    mockPrisma.productionOrder.findFirst.mockResolvedValue(null);
+    mockPrisma.technicalSheetRevision.findFirst.mockResolvedValue(
+      revisionFixture,
+    );
+    mockTechnicalSheets.calculateRevisionTotals.mockResolvedValue(
+      totalsFixture({ scale: 1.25 }),
+    );
+    mockPrisma.productionOrder.create.mockResolvedValue(orderFixture());
+
+    await service.create(
+      {
+        code: 'LOTE-1',
+        sheetRevisionId: 'rev-1',
+        packagingCost: 9,
+        otherCosts: 0,
       },
       'user-1',
       'rest-1',
@@ -146,9 +285,29 @@ describe('ProductionService — criação e leitura', () => {
 
     expect(mockPrisma.productionOrder.create).toHaveBeenCalledWith(
       expect.objectContaining({
-        data: expect.objectContaining({ plannedWeight: 5, plannedPortions: 30 }),
+        data: expect.objectContaining({ packagingCost: 9, otherCosts: 0 }),
       }),
     );
+  });
+
+  it('recusa criar lote com peso e porções juntos', async () => {
+    mockPrisma.productionOrder.findFirst.mockResolvedValue(null);
+
+    await expect(
+      service.create(
+        {
+          code: 'LOTE-1',
+          sheetRevisionId: 'rev-1',
+          plannedWeight: 5,
+          plannedPortions: 30,
+        },
+        'user-1',
+        'rest-1',
+      ),
+    ).rejects.toThrow(BadRequestException);
+
+    expect(mockTechnicalSheets.calculateRevisionTotals).not.toHaveBeenCalled();
+    expect(mockPrisma.productionOrder.create).not.toHaveBeenCalled();
   });
 
   it('devolve o lote existente sem duplicar o código', async () => {
@@ -320,16 +479,26 @@ describe('ProductionService — ciclo', () => {
             $transaction: jest.fn((callback) => callback(tx)),
           },
         },
+        { provide: TechnicalSheetsService, useValue: mockTechnicalSheets },
       ],
     }).compile();
     service = module.get(ProductionService);
   });
 
-  it('atualiza lote planejado quando a versão confere', async () => {
-    tx.productionOrder.updateMany.mockResolvedValue({ count: 1 });
-    tx.productionOrder.findFirst.mockResolvedValue(
-      orderFixture({ version: 2, plannedPortions: 30 }),
+  it('atualiza lote planejado e deriva peso da meta em porções', async () => {
+    mockTechnicalSheets.calculateRevisionTotals.mockResolvedValue(
+      totalsFixture({
+        targetUseful: 4.5,
+        plannedPortions: 30,
+        scale: 1.25,
+      }),
     );
+    tx.productionOrder.updateMany.mockResolvedValue({ count: 1 });
+    tx.productionOrder.findFirst
+      .mockResolvedValueOnce(orderFixture({ version: 1 }))
+      .mockResolvedValueOnce(
+        orderFixture({ version: 2, plannedPortions: 30 }),
+      );
 
     const result = await service.update(
       'order-1',
@@ -337,6 +506,11 @@ describe('ProductionService — ciclo', () => {
       'rest-1',
     );
 
+    expect(mockTechnicalSheets.calculateRevisionTotals).toHaveBeenCalledWith(
+      'rev-1',
+      'rest-1',
+      { plannedPortions: 30 },
+    );
     expect(tx.productionOrder.updateMany).toHaveBeenCalledWith({
       where: {
         id: 'order-1',
@@ -344,18 +518,178 @@ describe('ProductionService — ciclo', () => {
         status: ProductionStatus.PLANNED,
         version: 1,
       },
-      data: { plannedPortions: 30, version: { increment: 1 } },
+      data: {
+        plannedWeight: 4.5,
+        plannedPortions: 30,
+        version: { increment: 1 },
+      },
     });
     expect(result.version).toBe(2);
   });
 
+  it('reescala embalagem e outros custos do lote pela razão de escala', async () => {
+    mockTechnicalSheets.calculateRevisionTotals.mockResolvedValue(
+      totalsFixture({
+        targetUseful: 4.5,
+        plannedPortions: 30,
+        scale: 1.25,
+      }),
+    );
+    tx.productionOrder.updateMany.mockResolvedValue({ count: 1 });
+    tx.productionOrder.findFirst
+      .mockResolvedValueOnce(
+        orderFixture({
+          version: 1,
+          packagingCost: new Prisma.Decimal('10'),
+          otherCosts: new Prisma.Decimal('4'),
+        }),
+      )
+      .mockResolvedValueOnce(
+        orderFixture({
+          version: 2,
+          packagingCost: new Prisma.Decimal('10'),
+          otherCosts: new Prisma.Decimal('4'),
+        }),
+      );
+
+    await service.update(
+      'order-1',
+      { version: 1, plannedPortions: 30 },
+      'rest-1',
+    );
+
+    expect(tx.productionOrder.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          plannedWeight: 4.5,
+          plannedPortions: 30,
+          packagingCost: 12.5,
+          otherCosts: 5,
+        }),
+      }),
+    );
+  });
+
+  it('aceita override manual de embalagem ao replanejar', async () => {
+    mockTechnicalSheets.calculateRevisionTotals.mockResolvedValue(
+      totalsFixture({ targetUseful: 4.5, plannedPortions: 30, scale: 1.25 }),
+    );
+    tx.productionOrder.updateMany.mockResolvedValue({ count: 1 });
+    tx.productionOrder.findFirst
+      .mockResolvedValueOnce(
+        orderFixture({
+          version: 1,
+          packagingCost: new Prisma.Decimal('10'),
+          otherCosts: new Prisma.Decimal('4'),
+        }),
+      )
+      .mockResolvedValueOnce(
+        orderFixture({
+          version: 2,
+          packagingCost: new Prisma.Decimal('10'),
+          otherCosts: new Prisma.Decimal('4'),
+        }),
+      );
+
+    await service.update(
+      'order-1',
+      { version: 1, plannedPortions: 30, packagingCost: 9 },
+      'rest-1',
+    );
+
+    expect(tx.productionOrder.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          packagingCost: 9,
+          otherCosts: 5,
+        }),
+      }),
+    );
+  });
+
+  it('replaneja por peso usando as porções derivadas na prévia', async () => {
+    mockTechnicalSheets.calculateRevisionTotals.mockResolvedValue(
+      totalsFixture({
+        targetUseful: 5,
+        plannedPortions: 33,
+        scale: 5 / 3.6,
+      }),
+    );
+    tx.productionOrder.updateMany.mockResolvedValue({ count: 1 });
+    tx.productionOrder.findFirst
+      .mockResolvedValueOnce(orderFixture({ version: 1 }))
+      .mockResolvedValueOnce(orderFixture({ version: 2 }));
+
+    await service.update('order-1', { version: 1, plannedWeight: 5 }, 'rest-1');
+
+    expect(mockTechnicalSheets.calculateRevisionTotals).toHaveBeenCalledWith(
+      'rev-1',
+      'rest-1',
+      { plannedWeight: 5 },
+    );
+    expect(tx.productionOrder.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          plannedWeight: 5,
+          plannedPortions: 33,
+        }),
+      }),
+    );
+  });
+
+  it('aceita peso e porções consistentes com a porção padrão', async () => {
+    mockTechnicalSheets.calculateRevisionTotals.mockResolvedValue(
+      totalsFixture({ targetUseful: 4.5, scale: 1.25 }),
+    );
+    tx.productionOrder.updateMany.mockResolvedValue({ count: 1 });
+    tx.productionOrder.findFirst
+      .mockResolvedValueOnce(orderFixture({ version: 1 }))
+      .mockResolvedValueOnce(orderFixture({ version: 2 }));
+
+    await service.update(
+      'order-1',
+      { version: 1, plannedWeight: 4.5, plannedPortions: 30 },
+      'rest-1',
+    );
+
+    expect(tx.productionOrder.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          plannedWeight: 4.5,
+          plannedPortions: 30,
+        }),
+      }),
+    );
+  });
+
+  it('recusa peso e porções inconsistentes com a porção padrão', async () => {
+    mockTechnicalSheets.calculateRevisionTotals.mockResolvedValue(
+      totalsFixture({ targetUseful: 5, scale: 5 / 3.6 }),
+    );
+    tx.productionOrder.findFirst.mockResolvedValue(orderFixture({ version: 1 }));
+
+    await expect(
+      service.update(
+        'order-1',
+        { version: 1, plannedWeight: 5, plannedPortions: 30 },
+        'rest-1',
+      ),
+    ).rejects.toThrow(BadRequestException);
+
+    expect(tx.productionOrder.updateMany).not.toHaveBeenCalled();
+  });
+
   it('recusa versão divergente com 409', async () => {
     tx.productionOrder.updateMany.mockResolvedValue({ count: 0 });
-    tx.productionOrder.findFirst.mockResolvedValue({ id: 'order-1' });
+    tx.productionOrder.findFirst.mockResolvedValue(
+      orderFixture({ version: 2 }),
+    );
 
     await expect(
       service.update('order-1', { version: 1, plannedPortions: 30 }, 'rest-1'),
     ).rejects.toThrow(ConflictException);
+
+    expect(mockTechnicalSheets.calculateRevisionTotals).not.toHaveBeenCalled();
   });
 
   it('não encontra lote de outro restaurante no update', async () => {
@@ -476,6 +810,7 @@ describe('ProductionService — consumos', () => {
             $transaction: jest.fn((callback) => callback(tx)),
           },
         },
+        { provide: TechnicalSheetsService, useValue: mockTechnicalSheets },
       ],
     }).compile();
     service = module.get(ProductionService);
@@ -687,6 +1022,7 @@ describe('ProductionService — remoção de consumo', () => {
             $transaction: jest.fn((callback) => callback(tx)),
           },
         },
+        { provide: TechnicalSheetsService, useValue: mockTechnicalSheets },
       ],
     }).compile();
     service = module.get(ProductionService);
@@ -759,6 +1095,7 @@ describe('ProductionService — controles', () => {
             $transaction: jest.fn((callback) => callback(tx)),
           },
         },
+        { provide: TechnicalSheetsService, useValue: mockTechnicalSheets },
       ],
     }).compile();
     service = module.get(ProductionService);
@@ -889,12 +1226,13 @@ describe('ProductionService — fechamento e correção', () => {
             $transaction: jest.fn((callback) => callback(tx)),
           },
         },
+        { provide: TechnicalSheetsService, useValue: mockTechnicalSheets },
       ],
     }).compile();
     service = module.get(ProductionService);
   });
 
-  it('fecha lote em andamento e calcula aderência, desvio e custo', async () => {
+  it('fecha lote em andamento, calcula a sobra e o custo/kg útil', async () => {
     tx.productionOrder.findFirst
       .mockResolvedValueOnce(
         orderFixture({
@@ -905,8 +1243,9 @@ describe('ProductionService — fechamento e correção', () => {
       .mockResolvedValueOnce(
         orderFixture({
           status: ProductionStatus.CLOSED,
-          actualWeight: new Prisma.Decimal('3300'),
+          actualWeight: new Prisma.Decimal('3.3'),
           actualPortions: 22,
+          leftoverWeight: new Prisma.Decimal('0'),
           closedBy: 'user-1',
           closedAt: new Date('2026-12-12T18:00:00Z'),
           endAt: new Date('2026-12-12T18:00:00Z'),
@@ -918,7 +1257,7 @@ describe('ProductionService — fechamento e correção', () => {
 
     const result = await service.close(
       'order-1',
-      { actualWeight: 3300, actualPortions: 22 },
+      { actualWeight: 3.3, actualPortions: 22, leftoverWeight: 99 },
       'user-1',
       'rest-1',
     );
@@ -930,8 +1269,9 @@ describe('ProductionService — fechamento e correção', () => {
         status: ProductionStatus.IN_PROGRESS,
       },
       data: expect.objectContaining({
-        actualWeight: 3300,
+        actualWeight: 3.3,
         actualPortions: 22,
+        leftoverWeight: 0,
         status: ProductionStatus.CLOSED,
         closedBy: 'user-1',
         closedAt: expect.any(Date),
@@ -941,16 +1281,121 @@ describe('ProductionService — fechamento e correção', () => {
     expect(result.summary.adherence).toBeCloseTo(22 / 24, 10);
     expect(result.summary.deviationPortions).toBe(-2);
     expect(result.summary.conformingPortions).toBe(22);
+    expect(result.summary.usefulWeight).toBeCloseTo(3.3, 10);
+    expect(result.summary.costPerKgUseful).toBeCloseTo(200 / 3.3, 10);
+    expect(result.summary.leftoverWeight).toBe(0);
+    expect(result.summary.leftoverValue).toBe(0);
     expect(result.summary.costPerPortion).toBeCloseTo(200 / 22, 10);
   });
 
-  it('exige peso ou porções realizadas', async () => {
+  it('grava a sobra calculada quando há excedente de peso', async () => {
+    tx.productionOrder.findFirst
+      .mockResolvedValueOnce(
+        orderFixture({
+          status: ProductionStatus.IN_PROGRESS,
+          consumptions: [consumptionFixture],
+        }),
+      )
+      .mockResolvedValueOnce(
+        orderFixture({
+          status: ProductionStatus.CLOSED,
+          actualWeight: new Prisma.Decimal('3.6'),
+          actualPortions: 22,
+          leftoverWeight: new Prisma.Decimal('0.3'),
+          version: 2,
+          consumptions: [consumptionFixture],
+        }),
+      );
+    tx.productionOrder.updateMany.mockResolvedValue({ count: 1 });
+
+    const result = await service.close(
+      'order-1',
+      { actualWeight: 3.6, actualPortions: 22 },
+      'user-1',
+      'rest-1',
+    );
+
+    const data = tx.productionOrder.updateMany.mock.calls[0][0].data;
+    expect(data.leftoverWeight).toBeCloseTo(0.3, 10);
+    expect(result.summary.leftoverValue).toBeCloseTo(0.3 * (200 / 3.6), 10);
+  });
+
+  it('abate o valor da sobra das porções com política LEFTOVER_SEPARATE', async () => {
+    tx.productionOrder.findFirst
+      .mockResolvedValueOnce(
+        orderFixture({
+          status: ProductionStatus.IN_PROGRESS,
+          consumptions: [consumptionFixture],
+          sheetRevision: {
+            ...revisionFixture,
+            leftoverPolicy: LeftoverPolicy.LEFTOVER_SEPARATE,
+          },
+        }),
+      )
+      .mockResolvedValueOnce(
+        orderFixture({
+          status: ProductionStatus.CLOSED,
+          actualWeight: new Prisma.Decimal('3.6'),
+          actualPortions: 22,
+          leftoverWeight: new Prisma.Decimal('0.3'),
+          version: 2,
+          consumptions: [consumptionFixture],
+          sheetRevision: {
+            ...revisionFixture,
+            leftoverPolicy: LeftoverPolicy.LEFTOVER_SEPARATE,
+          },
+        }),
+      );
+    tx.productionOrder.updateMany.mockResolvedValue({ count: 1 });
+
+    const result = await service.close(
+      'order-1',
+      { actualWeight: 3.6, actualPortions: 22 },
+      'user-1',
+      'rest-1',
+    );
+
+    const leftoverValue = 0.3 * (200 / 3.6);
+    expect(result.summary.costAssignedToPortions).toBeCloseTo(
+      200 - leftoverValue,
+      10,
+    );
+    expect(result.summary.costPerPortion).toBeCloseTo(
+      (200 - leftoverValue) / 22,
+      10,
+    );
+  });
+
+  it('recusa sobra negativa no fechamento', async () => {
+    tx.productionOrder.findFirst.mockResolvedValue(
+      orderFixture({ status: ProductionStatus.IN_PROGRESS }),
+    );
+
+    await expect(
+      service.close(
+        'order-1',
+        { actualWeight: 3.0, actualPortions: 22 },
+        'user-1',
+        'rest-1',
+      ),
+    ).rejects.toThrow(BadRequestException);
+
+    expect(tx.productionOrder.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('exige peso e porções realizadas', async () => {
     tx.productionOrder.findFirst.mockResolvedValue(
       orderFixture({ status: ProductionStatus.IN_PROGRESS }),
     );
 
     await expect(
       service.close('order-1', {}, 'user-1', 'rest-1'),
+    ).rejects.toThrow(BadRequestException);
+    await expect(
+      service.close('order-1', { actualWeight: 3.3 }, 'user-1', 'rest-1'),
+    ).rejects.toThrow(BadRequestException);
+    await expect(
+      service.close('order-1', { actualPortions: 22 }, 'user-1', 'rest-1'),
     ).rejects.toThrow(BadRequestException);
   });
 
@@ -962,7 +1407,7 @@ describe('ProductionService — fechamento e correção', () => {
     await expect(
       service.close(
         'order-1',
-        { actualPortions: 22, rejectedPortions: 23 },
+        { actualWeight: 3.3, actualPortions: 22, rejectedPortions: 23 },
         'user-1',
         'rest-1',
       ),
@@ -975,7 +1420,12 @@ describe('ProductionService — fechamento e correção', () => {
     );
 
     await expect(
-      service.close('order-1', { actualPortions: 22 }, 'user-1', 'rest-1'),
+      service.close(
+        'order-1',
+        { actualWeight: 3.3, actualPortions: 22 },
+        'user-1',
+        'rest-1',
+      ),
     ).rejects.toThrow(ConflictException);
   });
 
@@ -986,14 +1436,19 @@ describe('ProductionService — fechamento e correção', () => {
     tx.productionOrder.updateMany.mockResolvedValue({ count: 0 });
 
     await expect(
-      service.close('order-1', { actualPortions: 22 }, 'user-1', 'rest-1'),
+      service.close(
+        'order-1',
+        { actualWeight: 3.3, actualPortions: 22 },
+        'user-1',
+        'rest-1',
+      ),
     ).rejects.toThrow(ConflictException);
   });
 
-  it('corrige lote fechado mantendo CLOSED e gravando auditoria', async () => {
+  it('corrige lote fechado recalculando a sobra quando peso/porções mudam', async () => {
     const closed = orderFixture({
       status: ProductionStatus.CLOSED,
-      actualWeight: new Prisma.Decimal('3300'),
+      actualWeight: new Prisma.Decimal('3.3'),
       actualPortions: 22,
       closedBy: 'user-1',
       closedAt: new Date('2026-12-12T18:00:00Z'),
@@ -1003,7 +1458,9 @@ describe('ProductionService — fechamento e correção', () => {
       .mockResolvedValueOnce(closed)
       .mockResolvedValueOnce({
         ...closed,
+        actualWeight: new Prisma.Decimal('3.5'),
         actualPortions: 23,
+        leftoverWeight: new Prisma.Decimal('0.05'),
         version: 2,
       });
     tx.productionOrder.updateMany.mockResolvedValue({ count: 1 });
@@ -1011,23 +1468,16 @@ describe('ProductionService — fechamento e correção', () => {
 
     const result = await service.correct(
       'order-1',
-      { version: 1, actualPortions: 23 },
+      { version: 1, actualWeight: 3.5, actualPortions: 23 },
       'admin-1',
       'rest-1',
     );
 
-    expect(tx.productionOrder.updateMany).toHaveBeenCalledWith({
-      where: {
-        id: 'order-1',
-        restaurantId: 'rest-1',
-        status: ProductionStatus.CLOSED,
-        version: 1,
-      },
-      data: {
-        actualPortions: 23,
-        version: { increment: 1 },
-      },
-    });
+    const data = tx.productionOrder.updateMany.mock.calls[0][0].data;
+    expect(data.actualWeight).toBe(3.5);
+    expect(data.actualPortions).toBe(23);
+    expect(data.leftoverWeight).toBeCloseTo(0.05, 10);
+    expect(data.version).toEqual({ increment: 1 });
     expect(tx.auditLog.create).toHaveBeenCalledWith({
       data: expect.objectContaining({
         restaurantId: 'rest-1',
@@ -1035,35 +1485,109 @@ describe('ProductionService — fechamento e correção', () => {
         entity: 'ProductionOrder',
         entityId: 'order-1',
         action: 'CORRECT',
-        before: expect.objectContaining({ actualPortions: 22, version: 1 }),
-        after: expect.objectContaining({ actualPortions: 23, version: 2 }),
+        before: expect.objectContaining({
+          actualWeight: 3.3,
+          actualPortions: 22,
+          version: 1,
+        }),
+        after: expect.objectContaining({
+          actualWeight: 3.5,
+          actualPortions: 23,
+          version: 2,
+        }),
       }),
     });
     expect(result.status).toBe(ProductionStatus.CLOSED);
     expect(result.version).toBe(2);
   });
 
-  it('recusa correção com versão divergente sem gravar auditoria', async () => {
+  it('preserva a sobra na correção que não altera peso nem porções', async () => {
+    const closed = orderFixture({
+      status: ProductionStatus.CLOSED,
+      actualWeight: new Prisma.Decimal('3.3'),
+      actualPortions: 22,
+      leftoverWeight: new Prisma.Decimal('0.1'),
+      version: 1,
+    });
+    tx.productionOrder.findFirst
+      .mockResolvedValueOnce(closed)
+      .mockResolvedValueOnce({ ...closed, notes: 'ajuste', version: 2 });
+    tx.productionOrder.updateMany.mockResolvedValue({ count: 1 });
+    tx.auditLog.create.mockResolvedValue({ id: 'log-1' });
+
+    await service.correct(
+      'order-1',
+      { version: 1, notes: 'ajuste' },
+      'admin-1',
+      'rest-1',
+    );
+
+    expect(tx.productionOrder.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: { notes: 'ajuste', version: { increment: 1 } },
+      }),
+    );
+  });
+
+  it('recusa correção que resultaria em sobra negativa', async () => {
     tx.productionOrder.findFirst.mockResolvedValue(
-      orderFixture({ status: ProductionStatus.CLOSED, version: 2 }),
+      orderFixture({
+        status: ProductionStatus.CLOSED,
+        actualWeight: new Prisma.Decimal('3.3'),
+        actualPortions: 22,
+        version: 1,
+      }),
     );
 
     await expect(
-      service.correct('order-1', { version: 1, actualPortions: 23 }, 'admin-1', 'rest-1'),
+      service.correct(
+        'order-1',
+        { version: 1, actualPortions: 23 },
+        'admin-1',
+        'rest-1',
+      ),
+    ).rejects.toThrow(BadRequestException);
+
+    expect(tx.productionOrder.updateMany).not.toHaveBeenCalled();
+    expect(tx.auditLog.create).not.toHaveBeenCalled();
+  });
+
+  it('recusa correção com versão divergente sem gravar auditoria', async () => {
+    tx.productionOrder.findFirst.mockResolvedValue(
+      orderFixture({
+        status: ProductionStatus.CLOSED,
+        actualWeight: new Prisma.Decimal('3.3'),
+        actualPortions: 22,
+        version: 2,
+      }),
+    );
+
+    await expect(
+      service.correct(
+        'order-1',
+        { version: 1, actualWeight: 3.5, actualPortions: 23 },
+        'admin-1',
+        'rest-1',
+      ),
     ).rejects.toThrow(ConflictException);
     expect(tx.auditLog.create).not.toHaveBeenCalled();
   });
 
   it('recusa corrigir lote alterado por outra requisição sem gravar auditoria', async () => {
     tx.productionOrder.findFirst.mockResolvedValue(
-      orderFixture({ status: ProductionStatus.CLOSED, version: 1 }),
+      orderFixture({
+        status: ProductionStatus.CLOSED,
+        actualWeight: new Prisma.Decimal('3.3'),
+        actualPortions: 22,
+        version: 1,
+      }),
     );
     tx.productionOrder.updateMany.mockResolvedValue({ count: 0 });
 
     await expect(
       service.correct(
         'order-1',
-        { version: 1, actualPortions: 23 },
+        { version: 1, actualWeight: 3.5, actualPortions: 23 },
         'admin-1',
         'rest-1',
       ),
@@ -1077,7 +1601,12 @@ describe('ProductionService — fechamento e correção', () => {
     );
 
     await expect(
-      service.correct('order-1', { version: 1, actualPortions: 23 }, 'admin-1', 'rest-1'),
+      service.correct(
+        'order-1',
+        { version: 1, actualWeight: 3.5, actualPortions: 23 },
+        'admin-1',
+        'rest-1',
+      ),
     ).rejects.toThrow(ConflictException);
   });
 });
