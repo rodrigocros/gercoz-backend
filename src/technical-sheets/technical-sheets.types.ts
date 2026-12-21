@@ -3,6 +3,8 @@ import {
   MeasurementBase,
   SheetItemKind,
   Unit,
+  YieldMode,
+  YieldRole,
 } from '@prisma/client';
 
 export interface TotalsIngredient {
@@ -10,6 +12,7 @@ export interface TotalsIngredient {
   name: string;
   unit: Unit;
   costPrice: number | null;
+  priceOrigin?: string | null;
 }
 
 export interface TotalsItem {
@@ -19,6 +22,7 @@ export interface TotalsItem {
   unit: Unit;
   fc: number | null;
   fco: number | null;
+  yieldRole?: YieldRole;
   ingredient?: TotalsIngredient;
   subrecipe?: TotalsRevision;
 }
@@ -29,8 +33,10 @@ export interface TargetOverride {
 }
 
 export interface TotalsRevision {
+  name?: string;
   yieldWeight: number | null;
   yieldUnit: Unit;
+  yieldMode?: YieldMode;
   standardPortion: number | null;
   portionUnit: Unit;
   plannedPortions: number | null;
@@ -47,6 +53,27 @@ export interface PurchaseNeed {
   unit: Unit;
 }
 
+export interface TotalsMemoryItem {
+  kind: SheetItemKind;
+  name: string;
+  yieldRole: YieldRole;
+  base: MeasurementBase;
+  /** Quantidade digitada, na unidade informada no item. */
+  inputQuantity: number;
+  inputUnit: Unit;
+  /** Unidade dos derivados, preço e custo (unidade do insumo ou da subreceita). */
+  unit: Unit;
+  pb: number | null;
+  pl: number | null;
+  pc: number | null;
+  fc: number | null;
+  fco: number | null;
+  price: number | null;
+  priceOrigin: string | null;
+  lineCost: number | null;
+  children?: TotalsMemoryItem[];
+}
+
 export interface ApprovedRevisionSummary {
   id: string;
   revisionNumber: number;
@@ -54,6 +81,7 @@ export interface ApprovedRevisionSummary {
   sheet: { id: string; code: string; name: string };
   yieldWeight: number | null;
   yieldUnit: Unit;
+  yieldMode?: YieldMode;
   standardPortion: number | null;
   portionUnit: Unit;
   plannedPortions: number | null;
@@ -63,16 +91,24 @@ export interface ApprovedRevisionSummary {
 
 export interface SheetTotals {
   targetUseful: number;
+  usefulWeight: number;
   scale: number;
+  yieldMode: YieldMode;
   yieldWeight: number | null;
   yieldUnit: Unit;
   standardPortion: number | null;
   portionUnit: Unit;
   plannedPortions: number | null;
   leftover: number | null;
+  leftoverValue: number;
   costTotal: number;
   costComplete: boolean;
+  costPerKgUseful: number | null;
+  costAssignedToPortions: number | null;
   costPerPortion: number | null;
+  packagingCost: number;
+  otherCosts: number;
   purchaseNeeds: PurchaseNeed[];
   missingPrices: string[];
+  items: TotalsMemoryItem[];
 }

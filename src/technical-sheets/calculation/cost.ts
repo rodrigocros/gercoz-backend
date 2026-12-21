@@ -32,8 +32,32 @@ export function costOfQuantity(quantity: number, unitPrice: number): number {
 }
 
 /**
- * Cost per conforming portion. Only DISCOUNT_FROM_COST subtracts the
- * leftover value; the other policies spread the whole cost over the portions.
+ * Custo atribuído às porções conforme a política de sobra.
+ * ALL_TO_PORTIONS imputa todo o custo às porções; LEFTOVER_SEPARATE (e o
+ * legado DISCOUNT_FROM_COST, que é alias) apropria a sobra separadamente.
+ */
+export function costAssignedToPortions(
+  totalCost: number,
+  leftoverPolicy: LeftoverPolicy,
+  leftoverValue: number,
+): number {
+  assertFinite(totalCost, 'totalCost');
+  assertFinite(leftoverValue, 'leftoverValue');
+
+  if (
+    leftoverPolicy === 'LEFTOVER_SEPARATE' ||
+    leftoverPolicy === 'DISCOUNT_FROM_COST'
+  ) {
+    return totalCost - leftoverValue;
+  }
+
+  return totalCost;
+}
+
+/**
+ * Cost per conforming portion. Only LEFTOVER_SEPARATE (and the legacy
+ * DISCOUNT_FROM_COST alias) subtracts the leftover value; ALL_TO_PORTIONS
+ * spreads the whole cost over the portions.
  */
 export function costPerPortion(
   totalCost: number,
@@ -43,11 +67,9 @@ export function costPerPortion(
 ): number {
   assertFinite(totalCost, 'totalCost');
   assertPositive(conformingPortions, 'conformingPortions');
-  assertFinite(leftoverValue, 'leftoverValue');
 
-  if (leftoverPolicy === 'DISCOUNT_FROM_COST') {
-    return (totalCost - leftoverValue) / conformingPortions;
-  }
-
-  return totalCost / conformingPortions;
+  return (
+    costAssignedToPortions(totalCost, leftoverPolicy, leftoverValue) /
+    conformingPortions
+  );
 }

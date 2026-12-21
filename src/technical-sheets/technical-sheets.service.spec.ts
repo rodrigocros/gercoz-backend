@@ -305,6 +305,7 @@ describe('TechnicalSheetsService', () => {
           sheet: { select: { id: true, code: true, name: true } },
           yieldWeight: true,
           yieldUnit: true,
+          yieldMode: true,
           standardPortion: true,
           portionUnit: true,
           plannedPortions: true,

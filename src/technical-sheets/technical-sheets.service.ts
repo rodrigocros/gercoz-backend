@@ -11,6 +11,8 @@ import {
   RevisionStatus,
   SheetItemKind,
   Unit,
+  YieldMode,
+  YieldRole,
 } from '@prisma/client';
 import { PrismaService } from '../common/prisma.service';
 import {
@@ -29,6 +31,7 @@ import { computeTotals } from './technical-sheets.totals';
 import {
   ApprovedRevisionSummary,
   SheetTotals,
+  TargetOverride,
   TotalsItem,
   TotalsRevision,
 } from './technical-sheets.types';
@@ -42,6 +45,7 @@ interface TotalsSourceItem {
   unit: Unit;
   fc: DecimalValue;
   fco: DecimalValue;
+  yieldRole?: YieldRole | null;
   ingredientId: string | null;
   subrecipeRevisionId: string | null;
   ingredient?: {
@@ -49,12 +53,14 @@ interface TotalsSourceItem {
     name: string;
     unit: Unit;
     costPrice: DecimalValue;
+    supplier?: { name: string } | null;
   } | null;
 }
 
 interface TotalsSourceRevision {
   yieldWeight: DecimalValue;
   yieldUnit: Unit;
+  yieldMode?: YieldMode | null;
   standardPortion: DecimalValue;
   portionUnit: Unit;
   plannedPortions: number | null;
@@ -64,6 +70,8 @@ interface TotalsSourceRevision {
   items: TotalsSourceItem[];
 }
 
+type TotalsDb = Pick<Prisma.TransactionClient, 'technicalSheetRevision'>;
+
 interface CsvSourceRevision {
   sheet: { code: string; name: string };
   revisionNumber: number;
@@ -72,15 +80,18 @@ interface CsvSourceRevision {
   createdAt: Date;
   yieldWeight: DecimalValue;
   yieldUnit: Unit;
+  yieldMode?: YieldMode | null;
   standardPortion: DecimalValue;
   portionUnit: Unit;
   plannedPortions: number | null;
+  leftoverPolicy: LeftoverPolicy;
   items: Array<{
     sortOrder: number;
     kind: SheetItemKind;
     base: MeasurementBase;
     quantity: Prisma.Decimal | number;
     unit: Unit;
+    yieldRole?: YieldRole | null;
     fc: DecimalValue;
     fco: DecimalValue;
     ingredient?: { name: string } | null;
@@ -119,7 +130,11 @@ export class TechnicalSheetsService {
   private readonly totalsRevisionInclude = {
     items: {
       orderBy: { sortOrder: 'asc' as const },
-      include: { ingredient: true },
+      include: {
+        ingredient: {
+          include: { supplier: { select: { name: true } } },
+        },
+      },
     },
   };
 
@@ -176,6 +191,7 @@ export class TechnicalSheetsService {
         sheet: { select: { id: true, code: true, name: true } },
         yieldWeight: true,
         yieldUnit: true,
+        yieldMode: true,
         standardPortion: true,
         portionUnit: true,
         plannedPortions: true,
@@ -345,6 +361,7 @@ export class TechnicalSheetsService {
           createdBy: userId,
           yieldWeight: source.yieldWeight,
           yieldUnit: source.yieldUnit,
+          yieldMode: source.yieldMode,
           standardPortion: source.standardPortion,
           portionUnit: source.portionUnit,
           plannedPortions: source.plannedPortions,
@@ -362,6 +379,7 @@ export class TechnicalSheetsService {
               base: item.base,
               quantity: item.quantity,
               unit: item.unit,
+              yieldRole: item.yieldRole,
               fc: item.fc,
               fco: item.fco,
               factorId: item.factorId,
@@ -444,6 +462,29 @@ export class TechnicalSheetsService {
     }
   }
 
+  /**
+   * Prévia de uma revisão persistida com meta opcional. Usada pela produção
+   * para criar/replanejar lotes com o mesmo motor da ficha.
+   */
+  async calculateRevisionTotals(
+    revisionId: string,
+    restaurantId: string,
+    target?: TargetOverride,
+  ): Promise<SheetTotals> {
+    try {
+      const totalsRevision = await this.loadTotalsRevision(
+        revisionId,
+        restaurantId,
+      );
+      return computeTotals(totalsRevision, target);
+    } catch (error) {
+      if (error instanceof CalculationError) {
+        throw new BadRequestException(error.message);
+      }
+      throw error;
+    }
+  }
+
   async exportCsv(
     sheetId: string,
     revisionId: string,
@@ -453,6 +494,15 @@ export class TechnicalSheetsService {
       where: { id: revisionId, sheetId, sheet: { restaurantId } },
       include: {
         ...this.revisionDetailInclude,
+        items: {
+          ...this.revisionDetailInclude.items,
+          include: {
+            ...this.revisionDetailInclude.items.include,
+            ingredient: {
+              include: { supplier: { select: { name: true } } },
+            },
+          },
+        },
         sheet: { select: { code: true, name: true } },
       },
     });
@@ -562,24 +612,26 @@ export class TechnicalSheetsService {
       // escolhidos do catálogo precisam continuar existindo.
       await this.assertFactorsFrozen(revision.items, tx);
 
-      const now = new Date();
-      let plannedPortions = revision.plannedPortions;
-      if (plannedPortions == null) {
-        try {
-          plannedPortions = Math.floor(
-            convertQuantity(
-              Number(revision.yieldWeight),
-              revision.yieldUnit,
-              revision.portionUnit,
-            ) / Number(revision.standardPortion),
-          );
-        } catch (error) {
-          // Erros de cálculo são entrada inválida, não falha do servidor.
-          if (error instanceof CalculationError)
-            throw new BadRequestException(error.message);
-          throw error;
-        }
+      let totals: SheetTotals;
+      try {
+        const totalsRevision = await this.loadTotalsRevision(
+          revisionId,
+          restaurantId,
+          new Set(),
+          0,
+          tx,
+        );
+        totals = computeTotals(totalsRevision);
+      } catch (error) {
+        // Erros de cálculo são entrada inválida, não falha do servidor.
+        if (error instanceof CalculationError)
+          throw new BadRequestException(error.message);
+        throw error;
       }
+
+      const now = new Date();
+      const plannedPortions = totals.plannedPortions;
+      const snapshotYield = totals.yieldWeight ?? revision.yieldWeight;
 
       // Aprovação é exclusiva por ficha: a aprovada anterior deixa de valer
       // no mesmo instante em que a nova passa a valer.
@@ -601,6 +653,7 @@ export class TechnicalSheetsService {
           approvedAt: now,
           validFrom: now,
           supersededAt: null,
+          yieldWeight: snapshotYield,
           plannedPortions,
         },
       });
@@ -629,6 +682,7 @@ export class TechnicalSheetsService {
     restaurantId: string,
     path: Set<string> = new Set(),
     depth = 0,
+    db: TotalsDb = this.prisma,
   ): Promise<TotalsRevision> {
     if (path.has(revisionId)) {
       throw new CalculationError('Subreceita cria ciclo');
@@ -637,19 +691,24 @@ export class TechnicalSheetsService {
       throw new CalculationError('Subreceita excede a profundidade máxima');
     }
 
-    const revision = await this.prisma.technicalSheetRevision.findFirst({
+    const revision = await db.technicalSheetRevision.findFirst({
       where: { id: revisionId, sheet: { restaurantId } },
-      include: this.totalsRevisionInclude,
+      include: {
+        ...this.totalsRevisionInclude,
+        sheet: { select: { name: true } },
+      },
     });
     if (!revision)
       throw new NotFoundException(`Revision ${revisionId} not found`);
 
-    return this.toTotalsRevision(
+    const totals = await this.toTotalsRevision(
       revision,
       restaurantId,
       new Set([...path, revisionId]),
       depth,
+      db,
     );
+    return { ...totals, name: revision.sheet?.name ?? totals.name };
   }
 
   private async totalsFromContent(
@@ -666,6 +725,7 @@ export class TechnicalSheetsService {
 
         const ingredient = await this.prisma.ingredient.findFirst({
           where: { id: item.ingredientId, restaurantId },
+          include: { supplier: { select: { name: true } } },
         });
         if (!ingredient) throw new NotFoundException('Insumo não encontrado');
 
@@ -678,11 +738,13 @@ export class TechnicalSheetsService {
           unit: item.unit,
           fc: factors.fc,
           fco: factors.fco,
+          yieldRole: this.resolveYieldRoleForPreview(item),
           ingredient: {
             id: ingredient.id,
             name: ingredient.name,
             unit: ingredient.unit,
             costPrice: this.numberOrNull(ingredient.costPrice),
+            priceOrigin: ingredient.supplier?.name ?? null,
           },
         });
         continue;
@@ -704,6 +766,7 @@ export class TechnicalSheetsService {
         unit: item.unit,
         fc: factors.fc,
         fco: factors.fco,
+        yieldRole: this.resolveYieldRoleForPreview(item),
         subrecipe,
       });
     }
@@ -711,6 +774,7 @@ export class TechnicalSheetsService {
     return {
       yieldWeight: content.yieldWeight ?? null,
       yieldUnit: content.yieldUnit ?? Unit.KG,
+      yieldMode: content.yieldMode ?? YieldMode.FORMULATION,
       standardPortion: content.standardPortion ?? null,
       portionUnit: content.portionUnit ?? Unit.G,
       plannedPortions: content.plannedPortions ?? null,
@@ -726,10 +790,17 @@ export class TechnicalSheetsService {
     restaurantId: string,
     path: Set<string>,
     depth: number,
+    db: TotalsDb = this.prisma,
   ): Promise<TotalsRevision> {
     const items: TotalsItem[] = [];
 
     for (const item of source.items) {
+      const yieldRole =
+        item.yieldRole ??
+        (item.base === MeasurementBase.DIRECT
+          ? YieldRole.AUXILIARY
+          : YieldRole.CONTRIBUTING);
+
       if (item.kind === SheetItemKind.INGREDIENT) {
         if (!item.ingredient) {
           throw new CalculationError('Item de insumo sem insumo vinculado');
@@ -742,11 +813,13 @@ export class TechnicalSheetsService {
           unit: item.unit,
           fc: this.numberOrNull(item.fc),
           fco: this.numberOrNull(item.fco),
+          yieldRole,
           ingredient: {
             id: item.ingredient.id,
             name: item.ingredient.name,
             unit: item.ingredient.unit,
             costPrice: this.numberOrNull(item.ingredient.costPrice),
+            priceOrigin: item.ingredient.supplier?.name ?? null,
           },
         });
         continue;
@@ -761,6 +834,7 @@ export class TechnicalSheetsService {
         restaurantId,
         path,
         depth + 1,
+        db,
       );
       items.push({
         kind: item.kind,
@@ -769,6 +843,7 @@ export class TechnicalSheetsService {
         unit: item.unit,
         fc: this.numberOrNull(item.fc),
         fco: this.numberOrNull(item.fco),
+        yieldRole,
         subrecipe,
       });
     }
@@ -776,6 +851,7 @@ export class TechnicalSheetsService {
     return {
       yieldWeight: this.numberOrNull(source.yieldWeight),
       yieldUnit: source.yieldUnit,
+      yieldMode: source.yieldMode ?? YieldMode.FORMULATION,
       standardPortion: this.numberOrNull(source.standardPortion),
       portionUnit: source.portionUnit,
       plannedPortions: source.plannedPortions,
@@ -795,9 +871,11 @@ export class TechnicalSheetsService {
       createdAt: source.createdAt,
       yieldWeight: this.numberOrNull(source.yieldWeight),
       yieldUnit: source.yieldUnit,
+      yieldMode: source.yieldMode ?? YieldMode.FORMULATION,
       standardPortion: this.numberOrNull(source.standardPortion),
       portionUnit: source.portionUnit,
       plannedPortions: source.plannedPortions,
+      leftoverPolicy: source.leftoverPolicy,
       items: source.items.map((item) => ({
         sortOrder: item.sortOrder,
         kind: item.kind,
@@ -805,6 +883,11 @@ export class TechnicalSheetsService {
         base: item.base,
         quantity: Number(item.quantity),
         unit: item.unit,
+        yieldRole:
+          item.yieldRole ??
+          (item.base === MeasurementBase.DIRECT
+            ? YieldRole.AUXILIARY
+            : YieldRole.CONTRIBUTING),
         fc: this.numberOrNull(item.fc),
         fco: this.numberOrNull(item.fco),
       })),
@@ -834,7 +917,10 @@ export class TechnicalSheetsService {
   ): void {
     if (revision.items.length === 0)
       throw new BadRequestException('Revisão precisa ter ao menos um item');
-    if (!(Number(revision.yieldWeight) > 0))
+    if (
+      revision.yieldMode !== YieldMode.COMPONENT &&
+      !(Number(revision.yieldWeight) > 0)
+    )
       throw new BadRequestException('Rendimento deve ser maior que zero');
     if (!(Number(revision.standardPortion) > 0))
       throw new BadRequestException('Porção padrão deve ser maior que zero');
@@ -844,6 +930,13 @@ export class TechnicalSheetsService {
       );
 
     for (const item of revision.items) {
+      if (
+        item.base === MeasurementBase.DIRECT &&
+        item.yieldRole === YieldRole.CONTRIBUTING
+      )
+        throw new BadRequestException(
+          'Quantidade direta não contribui para o rendimento',
+        );
       if (item.base === MeasurementBase.PL && item.fc == null)
         throw new BadRequestException('Item PL exige fc para ser aprovado');
       if (
@@ -852,6 +945,19 @@ export class TechnicalSheetsService {
       )
         throw new BadRequestException(
           'Item PC exige fc e fco para ser aprovado',
+        );
+    }
+
+    if (revision.yieldMode === YieldMode.COMPONENT) {
+      const contributors = revision.items.filter(
+        (item) =>
+          item.yieldRole === YieldRole.CONTRIBUTING ||
+          (item.yieldRole == null &&
+            item.base !== MeasurementBase.DIRECT),
+      );
+      if (contributors.length === 0)
+        throw new BadRequestException(
+          'Modo componente exige ao menos um item contribuinte para o rendimento',
         );
     }
   }
@@ -894,6 +1000,7 @@ export class TechnicalSheetsService {
     const scalarKeys = [
       'yieldWeight',
       'yieldUnit',
+      'yieldMode',
       'standardPortion',
       'portionUnit',
       'plannedPortions',
@@ -1075,6 +1182,7 @@ export class TechnicalSheetsService {
         throw new BadRequestException('Unidade incompatível com o insumo');
 
       const factors = await this.resolveItemFactors(tx, item);
+      const yieldRole = this.resolveYieldRoleForSave(item);
 
       return {
         revisionId,
@@ -1085,6 +1193,7 @@ export class TechnicalSheetsService {
         base: item.base,
         quantity: item.quantity,
         unit: item.unit,
+        yieldRole,
         ...factors,
         notes: item.notes ?? null,
       };
@@ -1107,6 +1216,7 @@ export class TechnicalSheetsService {
       throw new BadRequestException('Unidade incompatível com a subreceita');
 
     const factors = await this.resolveItemFactors(tx, item);
+    const yieldRole = this.resolveYieldRoleForSave(item);
 
     return {
       revisionId,
@@ -1117,9 +1227,34 @@ export class TechnicalSheetsService {
       base: item.base,
       quantity: item.quantity,
       unit: item.unit,
+      yieldRole,
       ...factors,
       notes: item.notes ?? null,
     };
+  }
+
+  private resolveYieldRoleForSave(item: SheetItemDto): YieldRole {
+    if (item.base === MeasurementBase.DIRECT) {
+      if (item.yieldRole === YieldRole.CONTRIBUTING) {
+        throw new BadRequestException(
+          'Quantidade direta não contribui para o rendimento',
+        );
+      }
+      return item.yieldRole ?? YieldRole.AUXILIARY;
+    }
+    return item.yieldRole ?? YieldRole.CONTRIBUTING;
+  }
+
+  private resolveYieldRoleForPreview(item: SheetItemDto): YieldRole {
+    if (item.base === MeasurementBase.DIRECT) {
+      if (item.yieldRole === YieldRole.CONTRIBUTING) {
+        throw new BadRequestException(
+          'Quantidade direta não contribui para o rendimento',
+        );
+      }
+      return item.yieldRole ?? YieldRole.AUXILIARY;
+    }
+    return item.yieldRole ?? YieldRole.CONTRIBUTING;
   }
 
   private async assertNoCycles(

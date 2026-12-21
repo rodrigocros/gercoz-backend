@@ -17,6 +17,8 @@ import {
   MeasurementBase,
   SheetItemKind,
   Unit,
+  YieldMode,
+  YieldRole,
 } from '@prisma/client';
 import { ToNumber } from '../../common/to-number.transform';
 
@@ -25,6 +27,7 @@ export class SheetItemDto {
   @IsOptional() @IsString() ingredientId?: string;
   @IsOptional() @IsString() subrecipeRevisionId?: string;
   @IsEnum(MeasurementBase) base: MeasurementBase;
+  @IsOptional() @IsEnum(YieldRole) yieldRole?: YieldRole;
   @ToNumber() @IsNumber() @IsPositive() quantity: number;
   @IsEnum(Unit) unit: Unit;
   @IsOptional() @ToNumber() @IsNumber() @IsPositive() fc?: number;
@@ -55,6 +58,7 @@ export class SheetAllergenDto {
 export class RevisionContentDto {
   @IsOptional() @ToNumber() @IsNumber() @Min(0) yieldWeight?: number;
   @IsOptional() @IsEnum(Unit) yieldUnit?: Unit;
+  @IsOptional() @IsEnum(YieldMode) yieldMode?: YieldMode;
   @IsOptional() @ToNumber() @IsNumber() @Min(0) standardPortion?: number;
   @IsOptional() @IsEnum(Unit) portionUnit?: Unit;
   @IsOptional() @ToNumber() @IsInt() @Min(0) plannedPortions?: number;

@@ -151,8 +151,8 @@ describe('TechnicalSheetsService — prévia e exportação', () => {
       );
       expect(totals.targetUseful).toBeCloseTo(3.6);
       expect(totals.scale).toBeCloseTo(1);
-      expect(totals.costTotal).toBeCloseTo(72);
-      expect(totals.costPerPortion).toBeCloseTo(3);
+      expect(totals.costTotal).toBeCloseTo(110);
+      expect(totals.costPerPortion).toBeCloseTo(110 / 24);
       expect(totals.costComplete).toBe(true);
       expect(totals.purchaseNeeds).toHaveLength(1);
       expect(totals.purchaseNeeds[0].quantity).toBeCloseTo(5.5);
@@ -195,9 +195,10 @@ describe('TechnicalSheetsService — prévia e exportação', () => {
 
       expect(mockPrisma.ingredient.findFirst).toHaveBeenCalledWith({
         where: { id: 'ing-1', restaurantId: 'rest-1' },
+        include: { supplier: { select: { name: true } } },
       });
-      expect(totals.costTotal).toBeCloseTo(72);
-      expect(totals.costPerPortion).toBeCloseTo(3);
+      expect(totals.costTotal).toBeCloseTo(110);
+      expect(totals.costPerPortion).toBeCloseTo(110 / 24);
       expect(totals.purchaseNeeds[0].quantity).toBeCloseTo(5.5);
     });
 
@@ -357,9 +358,11 @@ describe('TechnicalSheetsService — prévia e exportação', () => {
         true,
       );
       expect(csv).toContain('Revisao;2;APPROVED');
-      expect(csv).toContain('Custo total;72');
+      expect(csv).toContain('Custo total;110,00');
+      expect(csv).toContain('Custo por kg util;30,56');
+      expect(csv).toContain('Custo por porcao;4,58');
       expect(lines).toContain(
-        'Item;0;INGREDIENT;Peito de frango;PC;3.6;KG;1.1;0.72',
+        'Item;0;INGREDIENT;Peito de frango;CONTRIBUTING;PC;3,6;KG;KG;1,1;0,72;5,5;5;3,6;20,00;;110,00',
       );
       expect(lines).toContain('Passo;0;Cozinhar em água fervente;100;C;10 min');
       expect(lines).toContain('Alergenico;Glúten;false');

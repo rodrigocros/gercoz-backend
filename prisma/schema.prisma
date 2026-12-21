@@ -29,6 +29,18 @@ enum MeasurementBase {
   PB
   PL
   PC
+  DIRECT
+}
+
+enum YieldMode {
+  FORMULATION
+  COMPONENT
+}
+
+enum YieldRole {
+  CONTRIBUTING
+  AUXILIARY
+  INCORPORATED
 }
 
 enum LeftoverPolicy {
@@ -167,7 +179,7 @@ model Ingredient {
   name         String
   description  String?
   unit         Unit
-  costPrice    Decimal   @db.Decimal(12, 4)
+  costPrice    Decimal   @db.Decimal(14, 6)
   supplierId   String?
   stock        Decimal   @default(0) @db.Decimal(12, 4)
   minStock     Decimal   @default(0) @db.Decimal(12, 4)
@@ -191,7 +203,7 @@ model IngredientPriceHistory {
   id           String   @id @default(cuid())
   ingredientId String
   supplierId   String?
-  price        Decimal  @db.Decimal(12, 4)
+  price        Decimal  @db.Decimal(14, 6)
   changedBy    String
   changedAt    DateTime @default(now()) @db.Timestamptz(3)
 
@@ -361,14 +373,15 @@ model TechnicalSheetRevision {
   sheetId         String
   revisionNumber  Int
   status          RevisionStatus @default(DRAFT)
-  yieldWeight     Decimal?       @db.Decimal(12, 4)
+  yieldWeight     Decimal?       @db.Decimal(14, 6)
   yieldUnit       Unit           @default(KG)
-  standardPortion Decimal?       @db.Decimal(12, 4)
+  yieldMode       YieldMode      @default(FORMULATION)
+  standardPortion Decimal?       @db.Decimal(14, 6)
   portionUnit     Unit           @default(G)
   plannedPortions Int?
   leftoverPolicy  LeftoverPolicy @default(ALL_TO_PORTIONS)
-  packagingCost   Decimal?       @db.Decimal(12, 4)
-  otherCosts      Decimal?       @db.Decimal(12, 4)
+  packagingCost   Decimal?       @db.Decimal(14, 6)
+  otherCosts      Decimal?       @db.Decimal(14, 6)
   changeReason    String?
   notes           String?
   createdBy       String
@@ -399,8 +412,9 @@ model SheetItem {
   ingredientId        String?
   subrecipeRevisionId String?
   base                MeasurementBase
-  quantity            Decimal         @db.Decimal(12, 4)
+  quantity            Decimal         @db.Decimal(14, 6)
   unit                Unit
+  yieldRole           YieldRole       @default(CONTRIBUTING)
   fc                  Decimal?        @db.Decimal(10, 6)
   fco                 Decimal?        @db.Decimal(10, 6)
   factorId            String?
@@ -591,15 +605,15 @@ model ProductionOrder {
   code                String
   sheetRevisionId     String
   status              ProductionStatus @default(PLANNED)
-  plannedWeight       Decimal?         @db.Decimal(12, 4)
+  plannedWeight       Decimal?         @db.Decimal(14, 6)
   plannedPortions     Int?
-  actualWeight        Decimal?         @db.Decimal(12, 4)
+  actualWeight        Decimal?         @db.Decimal(14, 6)
   actualPortions      Int?
   rejectedPortions    Int?
-  leftoverWeight      Decimal?         @db.Decimal(12, 4)
+  leftoverWeight      Decimal?         @db.Decimal(14, 6)
   leftoverDestination String?
-  packagingCost       Decimal?         @db.Decimal(12, 4)
-  otherCosts          Decimal?         @db.Decimal(12, 4)
+  packagingCost       Decimal?         @db.Decimal(14, 6)
+  otherCosts          Decimal?         @db.Decimal(14, 6)
   equipment           String?
   program             String?
   gn                  String?
@@ -631,9 +645,9 @@ model ProductionConsumption {
   orderId        String
   ingredientId   String
   sourceLot      String?
-  quantity       Decimal   @db.Decimal(12, 4)
+  quantity       Decimal   @db.Decimal(14, 6)
   unit           Unit
-  unitPrice      Decimal?  @db.Decimal(12, 4)
+  unitPrice      Decimal?  @db.Decimal(14, 6)
   priceValidFrom DateTime? @db.Timestamptz(3)
   priceMissing   Boolean   @default(false)
   notes          String?

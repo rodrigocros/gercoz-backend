@@ -1,21 +1,54 @@
-import { MeasurementBase, SheetItemKind, Unit } from '@prisma/client';
+import {
+  LeftoverPolicy,
+  MeasurementBase,
+  SheetItemKind,
+  Unit,
+  YieldMode,
+  YieldRole,
+} from '@prisma/client';
 import { buildRevisionCsv, CsvRevision, escapeCsvField } from './csv';
 import { SheetTotals } from './technical-sheets.types';
 
 const totals: SheetTotals = {
   targetUseful: 3.6,
+  usefulWeight: 3.6,
   scale: 1,
+  yieldMode: YieldMode.FORMULATION,
   yieldWeight: 3.6,
   yieldUnit: Unit.KG,
   standardPortion: 150,
   portionUnit: Unit.G,
   plannedPortions: 24,
   leftover: 0,
-  costTotal: 72,
+  leftoverValue: 0,
+  costTotal: 110,
   costComplete: true,
-  costPerPortion: 3,
+  costPerKgUseful: 110 / 3.6,
+  costAssignedToPortions: 110,
+  costPerPortion: 110 / 24,
+  packagingCost: 0,
+  otherCosts: 0,
   purchaseNeeds: [],
   missingPrices: [],
+  items: [
+    {
+      kind: SheetItemKind.INGREDIENT,
+      name: 'Peito de frango',
+      yieldRole: YieldRole.CONTRIBUTING,
+      base: MeasurementBase.PC,
+      inputQuantity: 3.6,
+      inputUnit: Unit.KG,
+      unit: Unit.KG,
+      pb: 5.5,
+      pl: 5,
+      pc: 3.6,
+      fc: 1.1,
+      fco: 0.72,
+      price: 20,
+      priceOrigin: 'Fornecedor A',
+      lineCost: 110,
+    },
+  ],
 };
 
 const revision: CsvRevision = {
@@ -26,9 +59,11 @@ const revision: CsvRevision = {
   createdAt: new Date('2026-01-01T00:00:00.000Z'),
   yieldWeight: 3.6,
   yieldUnit: Unit.KG,
+  yieldMode: YieldMode.FORMULATION,
   standardPortion: 150,
   portionUnit: Unit.G,
   plannedPortions: 24,
+  leftoverPolicy: LeftoverPolicy.ALL_TO_PORTIONS,
   items: [
     {
       sortOrder: 0,
@@ -37,6 +72,7 @@ const revision: CsvRevision = {
       base: MeasurementBase.PC,
       quantity: 3.6,
       unit: Unit.KG,
+      yieldRole: YieldRole.CONTRIBUTING,
       fc: 1.1,
       fco: 0.72,
     },
@@ -78,42 +114,93 @@ describe('escapeCsvField', () => {
 });
 
 describe('buildRevisionCsv', () => {
-  it('monta as seções fixas e uma linha por item, passo e alergênico', () => {
+  it('monta seções e linhas de item em pt-BR com derivados', () => {
     const csv = buildRevisionCsv(revision, totals);
     const lines = csv.split('\n');
 
     expect(lines[0]).toBe('Ficha;PROT-001;"Frango; desfiado"');
     expect(lines[1]).toBe('Revisao;2;APPROVED');
     expect(lines[2]).toBe('Data;2026-01-02T00:00:00.000Z');
-    expect(lines[3]).toBe('Rendimento;3.6;KG');
-    expect(lines[4]).toBe('Porcao;150;G');
-    expect(lines[5]).toBe('Porcoes;24');
-    expect(lines[6]).toBe('Custo total;72');
-    expect(lines[7]).toBe('Custo por porcao;3');
-    expect(lines[8]).toBe(
-      'Item;0;INGREDIENT;"Peito ""de"" frango";PC;3.6;KG;1.1;0.72',
+    expect(lines[3]).toBe('Modo de rendimento;FORMULATION;Formulacao');
+    expect(lines[4]).toBe('Rendimento base;3,6;KG');
+    expect(lines[5]).toBe('Meta util;3,6;KG');
+    expect(lines[6]).toBe('Escala;1');
+    expect(lines[7]).toBe('Porcao;150;G');
+    expect(lines[8]).toBe('Porcoes;24');
+    expect(lines[9]).toBe('Custo dos insumos;110,00');
+    expect(lines[10]).toBe('Embalagem;0,00');
+    expect(lines[11]).toBe('Outros custos;0,00');
+    expect(lines[12]).toBe('Custo total;110,00');
+    expect(lines[13]).toBe('Custo por kg util;30,56');
+    expect(lines[14]).toBe('Sobra;0;KG');
+    expect(lines[15]).toBe('Valor da sobra;0,00');
+    expect(lines[16]).toBe('Custo atribuido as porcoes;110,00');
+    expect(lines[17]).toBe('Custo por porcao;4,58');
+    expect(lines[18]).toBe(
+      'Politica de sobra;ALL_TO_PORTIONS;Tudo em porcoes',
     );
-    expect(lines[9]).toBe('Passo;0;Cozinhar;100;C;10 min');
-    expect(lines[10]).toBe('Alergenico;Glúten;false');
-    expect(lines).toHaveLength(11);
+    expect(lines[19]).toBe(
+      'Item;0;INGREDIENT;"Peito ""de"" frango";CONTRIBUTING;PC;3,6;KG;KG;1,1;0,72;5,5;5;3,6;20,00;Fornecedor A;110,00',
+    );
+    expect(lines[20]).toBe('Passo;0;Cozinhar;100;C;10 min');
+    expect(lines[21]).toBe('Alergenico;Glúten;false');
+    expect(lines).toHaveLength(22);
   });
 
-  it('usa createdAt quando approvedAt é nulo e deixa células nulas vazias', () => {
+  it('deixa derivados DIRECT vazios e usa createdAt quando approvedAt é nulo', () => {
     const csv = buildRevisionCsv(
       {
         ...revision,
         approvedAt: null,
         plannedPortions: null,
-        items: [],
+        items: [
+          {
+            sortOrder: 0,
+            kind: SheetItemKind.INGREDIENT,
+            name: 'Água',
+            base: MeasurementBase.DIRECT,
+            quantity: 2,
+            unit: Unit.L,
+            yieldRole: YieldRole.AUXILIARY,
+            fc: null,
+            fco: null,
+          },
+        ],
         steps: [],
         allergens: [],
       },
-      { ...totals, costPerPortion: null, plannedPortions: null },
+      {
+        ...totals,
+        plannedPortions: null,
+        costPerPortion: null,
+        items: [
+          {
+            kind: SheetItemKind.INGREDIENT,
+            name: 'Água',
+            yieldRole: YieldRole.AUXILIARY,
+            base: MeasurementBase.DIRECT,
+            inputQuantity: 2,
+            inputUnit: Unit.L,
+            unit: Unit.L,
+            pb: null,
+            pl: null,
+            pc: null,
+            fc: null,
+            fco: null,
+            price: 0,
+            priceOrigin: null,
+            lineCost: 0,
+          },
+        ],
+      },
     );
     const lines = csv.split('\n');
 
     expect(lines[2]).toBe('Data;2026-01-01T00:00:00.000Z');
-    expect(lines[5]).toBe('Porcoes;');
-    expect(lines[7]).toBe('Custo por porcao;');
+    expect(lines[8]).toBe('Porcoes;');
+    expect(lines[17]).toBe('Custo por porcao;');
+    expect(lines[19]).toBe(
+      'Item;0;INGREDIENT;Água;AUXILIARY;DIRECT;2;L;L;;;;;;0,00;;0,00',
+    );
   });
 });

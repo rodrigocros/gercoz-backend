@@ -1,0 +1,40 @@
+-- AlterEnum
+ALTER TYPE "MeasurementBase" ADD VALUE 'DIRECT';
+
+-- CreateEnum
+CREATE TYPE "YieldMode" AS ENUM ('FORMULATION', 'COMPONENT');
+
+-- CreateEnum
+CREATE TYPE "YieldRole" AS ENUM ('CONTRIBUTING', 'AUXILIARY', 'INCORPORATED');
+
+-- AlterTable
+ALTER TABLE "Ingredient" ALTER COLUMN "costPrice" SET DATA TYPE DECIMAL(14,6);
+
+-- AlterTable
+ALTER TABLE "IngredientPriceHistory" ALTER COLUMN "price" SET DATA TYPE DECIMAL(14,6);
+
+-- AlterTable
+ALTER TABLE "TechnicalSheetRevision"
+  ADD COLUMN "yieldMode" "YieldMode" NOT NULL DEFAULT 'FORMULATION',
+  ALTER COLUMN "yieldWeight" SET DATA TYPE DECIMAL(14,6),
+  ALTER COLUMN "standardPortion" SET DATA TYPE DECIMAL(14,6),
+  ALTER COLUMN "packagingCost" SET DATA TYPE DECIMAL(14,6),
+  ALTER COLUMN "otherCosts" SET DATA TYPE DECIMAL(14,6);
+
+-- AlterTable
+ALTER TABLE "SheetItem"
+  ADD COLUMN "yieldRole" "YieldRole" NOT NULL DEFAULT 'CONTRIBUTING',
+  ALTER COLUMN "quantity" SET DATA TYPE DECIMAL(14,6);
+
+-- AlterTable
+ALTER TABLE "ProductionOrder"
+  ALTER COLUMN "plannedWeight" SET DATA TYPE DECIMAL(14,6),
+  ALTER COLUMN "actualWeight" SET DATA TYPE DECIMAL(14,6),
+  ALTER COLUMN "leftoverWeight" SET DATA TYPE DECIMAL(14,6),
+  ALTER COLUMN "packagingCost" SET DATA TYPE DECIMAL(14,6),
+  ALTER COLUMN "otherCosts" SET DATA TYPE DECIMAL(14,6);
+
+-- AlterTable
+ALTER TABLE "ProductionConsumption"
+  ALTER COLUMN "quantity" SET DATA TYPE DECIMAL(14,6),
+  ALTER COLUMN "unitPrice" SET DATA TYPE DECIMAL(14,6);

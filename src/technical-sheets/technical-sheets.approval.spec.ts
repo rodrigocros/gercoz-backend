@@ -10,9 +10,35 @@ import {
   RevisionStatus,
   SheetItemKind,
   Unit,
+  YieldMode,
+  YieldRole,
 } from '@prisma/client';
 import { TechnicalSheetsService } from './technical-sheets.service';
 import { PrismaService } from '../common/prisma.service';
+
+const plIngredient = {
+  id: 'ing-1',
+  name: 'Insumo PL',
+  unit: Unit.KG,
+  costPrice: 10,
+  supplier: null,
+};
+
+const pcIngredient = {
+  id: 'ing-2',
+  name: 'Insumo PC',
+  unit: Unit.KG,
+  costPrice: 20,
+  supplier: { name: 'Fornecedor PC' },
+};
+
+const pbIngredient = {
+  id: 'ing-3',
+  name: 'Insumo PB',
+  unit: Unit.KG,
+  costPrice: 10,
+  supplier: null,
+};
 
 const plItemFixture = {
   id: 'item-pl',
@@ -24,9 +50,11 @@ const plItemFixture = {
   base: MeasurementBase.PL,
   quantity: 2,
   unit: Unit.KG,
+  yieldRole: YieldRole.CONTRIBUTING,
   fc: 1.1,
   fco: null,
   notes: null,
+  ingredient: plIngredient,
 };
 
 const pcItemFixture = {
@@ -39,9 +67,11 @@ const pcItemFixture = {
   base: MeasurementBase.PC,
   quantity: 1,
   unit: Unit.KG,
+  yieldRole: YieldRole.CONTRIBUTING,
   fc: 1.1,
   fco: 0.72,
   notes: null,
+  ingredient: pcIngredient,
 };
 
 const pbItemFixture = {
@@ -54,9 +84,11 @@ const pbItemFixture = {
   base: MeasurementBase.PB,
   quantity: 0.5,
   unit: Unit.KG,
+  yieldRole: YieldRole.CONTRIBUTING,
   fc: null,
   fco: null,
   notes: null,
+  ingredient: pbIngredient,
 };
 
 const revisionFixture = {
@@ -66,6 +98,7 @@ const revisionFixture = {
   status: RevisionStatus.IN_REVIEW,
   yieldWeight: 3.6,
   yieldUnit: Unit.KG,
+  yieldMode: YieldMode.FORMULATION,
   standardPortion: 150,
   portionUnit: Unit.G,
   plannedPortions: null,
@@ -212,6 +245,7 @@ describe('TechnicalSheetsService — envio e aprovação', () => {
     it('trava a ficha dentro da transação antes de reler e das escritas dependentes do status', async () => {
       mockPrisma.technicalSheetRevision.findFirst
         .mockResolvedValueOnce(inReviewRevision)
+        .mockResolvedValueOnce(inReviewRevision)
         .mockResolvedValueOnce(approvedRevision);
       mockPrisma.technicalSheetRevision.update.mockResolvedValue(
         approvedRevision,
@@ -242,6 +276,7 @@ describe('TechnicalSheetsService — envio e aprovação', () => {
 
     it('aprova uma revisão IN_REVIEW gravando approvedAt, approvedBy, validFrom e supersededAt null', async () => {
       mockPrisma.technicalSheetRevision.findFirst
+        .mockResolvedValueOnce(inReviewRevision)
         .mockResolvedValueOnce(inReviewRevision)
         .mockResolvedValueOnce(approvedRevision);
       mockPrisma.technicalSheetRevision.update.mockResolvedValue(
@@ -286,6 +321,7 @@ describe('TechnicalSheetsService — envio e aprovação', () => {
     it('supersede a aprovação anterior da mesma ficha com o mesmo instante', async () => {
       mockPrisma.technicalSheetRevision.findFirst
         .mockResolvedValueOnce(inReviewRevision)
+        .mockResolvedValueOnce(inReviewRevision)
         .mockResolvedValueOnce(approvedRevision);
       mockPrisma.technicalSheetRevision.update.mockResolvedValue(
         approvedRevision,
@@ -320,6 +356,7 @@ describe('TechnicalSheetsService — envio e aprovação', () => {
 
     it('grava um AuditLog da aprovação', async () => {
       mockPrisma.technicalSheetRevision.findFirst
+        .mockResolvedValueOnce(inReviewRevision)
         .mockResolvedValueOnce(inReviewRevision)
         .mockResolvedValueOnce(approvedRevision);
       mockPrisma.technicalSheetRevision.update.mockResolvedValue(
@@ -496,6 +533,7 @@ describe('TechnicalSheetsService — envio e aprovação', () => {
       it('calcula floor(convertQuantity(3.6 KG → G) / 150 G) = 24 quando ausente', async () => {
         mockPrisma.technicalSheetRevision.findFirst
           .mockResolvedValueOnce(inReviewRevision)
+          .mockResolvedValueOnce(inReviewRevision)
           .mockResolvedValueOnce(approvedRevision);
         mockPrisma.technicalSheetRevision.update.mockResolvedValue(
           approvedRevision,
@@ -518,6 +556,13 @@ describe('TechnicalSheetsService — envio e aprovação', () => {
             standardPortion: 0.15,
             portionUnit: Unit.KG,
           })
+          .mockResolvedValueOnce({
+            ...inReviewRevision,
+            yieldWeight: 3600,
+            yieldUnit: Unit.G,
+            standardPortion: 0.15,
+            portionUnit: Unit.KG,
+          })
           .mockResolvedValueOnce(approvedRevision);
         mockPrisma.technicalSheetRevision.update.mockResolvedValue(
           approvedRevision,
@@ -532,20 +577,83 @@ describe('TechnicalSheetsService — envio e aprovação', () => {
       });
 
       it('preserva plannedPortions já definido na revisão', async () => {
+        const withPortions = { ...inReviewRevision, plannedPortions: 20 };
         mockPrisma.technicalSheetRevision.findFirst
-          .mockResolvedValueOnce({ ...inReviewRevision, plannedPortions: 30 })
-          .mockResolvedValueOnce({ ...approvedRevision, plannedPortions: 30 });
-        mockPrisma.technicalSheetRevision.update.mockResolvedValue({
-          ...approvedRevision,
-          plannedPortions: 30,
-        });
+          .mockResolvedValueOnce(withPortions)
+          .mockResolvedValueOnce(withPortions)
+          .mockResolvedValueOnce(approvedRevision);
+        mockPrisma.technicalSheetRevision.update.mockResolvedValue(
+          approvedRevision,
+        );
 
         await service.approveRevision('sheet-1', 'rev-2', 'user-9', 'rest-1');
 
         expect(
           mockPrisma.technicalSheetRevision.update.mock.calls[0][0].data
             .plannedPortions,
-        ).toBe(30);
+        ).toBe(20);
+      });
+
+      it('rejeita plannedPortions que excedem o rendimento', async () => {
+        mockPrisma.technicalSheetRevision.findFirst.mockResolvedValue({
+          ...inReviewRevision,
+          plannedPortions: 30,
+        });
+
+        await expect(
+          service.approveRevision('sheet-1', 'rev-2', 'user-9', 'rest-1'),
+        ).rejects.toThrow(BadRequestException);
+
+        expect(mockPrisma.technicalSheetRevision.update).not.toHaveBeenCalled();
+      });
+
+      it('em modo COMPONENT grava snapshot do rendimento derivado e das porções', async () => {
+        const componentRevision = {
+          ...inReviewRevision,
+          yieldMode: YieldMode.COMPONENT,
+          yieldWeight: null,
+          standardPortion: 100,
+          portionUnit: Unit.G,
+          items: [
+            {
+              ...pbItemFixture,
+              base: MeasurementBase.PL,
+              quantity: 1,
+              fc: 1,
+              fco: 2.8,
+            },
+            {
+              ...plItemFixture,
+              base: MeasurementBase.DIRECT,
+              quantity: 2,
+              unit: Unit.L,
+              yieldRole: YieldRole.AUXILIARY,
+              fc: null,
+              fco: null,
+              ingredient: {
+                ...plIngredient,
+                id: 'ing-water',
+                name: 'Água',
+                unit: Unit.L,
+                costPrice: 0,
+              },
+            },
+          ],
+        };
+        mockPrisma.technicalSheetRevision.findFirst
+          .mockResolvedValueOnce(componentRevision)
+          .mockResolvedValueOnce(componentRevision)
+          .mockResolvedValueOnce(approvedRevision);
+        mockPrisma.technicalSheetRevision.update.mockResolvedValue(
+          approvedRevision,
+        );
+
+        await service.approveRevision('sheet-1', 'rev-2', 'user-9', 'rest-1');
+
+        const data =
+          mockPrisma.technicalSheetRevision.update.mock.calls[0][0].data;
+        expect(data.yieldWeight).toBeCloseTo(2.8, 10);
+        expect(data.plannedPortions).toBe(28);
       });
 
       it('rejeita unidades incompatíveis mesmo com plannedPortions já definido', async () => {
