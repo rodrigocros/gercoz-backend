@@ -43,6 +43,7 @@ export class YieldsService {
   async findCatalogFactors(query: CatalogQuery) {
     const search = query.search?.trim();
     const where: Prisma.YieldCatalogFactorWhereInput = {
+      archivedAt: null,
       ...(query.categoryId ? { categoryId: query.categoryId } : {}),
       ...(query.foodId ? { foodId: query.foodId } : {}),
       ...(query.methodId ? { methodId: query.methodId } : {}),
@@ -255,7 +256,8 @@ export class YieldsService {
       ).id;
     }
 
-    const foodId = typeof data.foodId === 'string' ? data.foodId : existing.foodId;
+    const foodId =
+      typeof data.foodId === 'string' ? data.foodId : existing.foodId;
     const categoryId =
       typeof data.categoryId === 'string'
         ? data.categoryId

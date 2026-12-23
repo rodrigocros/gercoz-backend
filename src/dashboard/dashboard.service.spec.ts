@@ -15,7 +15,10 @@ describe('DashboardService', () => {
   beforeEach(async () => {
     jest.clearAllMocks();
     const module: TestingModule = await Test.createTestingModule({
-      providers: [DashboardService, { provide: PrismaService, useValue: mockPrisma }],
+      providers: [
+        DashboardService,
+        { provide: PrismaService, useValue: mockPrisma },
+      ],
     }).compile();
     service = module.get<DashboardService>(DashboardService);
   });
@@ -38,8 +41,14 @@ describe('DashboardService', () => {
   describe('computeMetrics', () => {
     it('correctly computes costPrice, margin, marginPct, roi and classification', () => {
       const product = {
-        id: 'p1', name: 'Test', salePrice: 20, category: { name: 'Cat' },
-        recipeItems: [{ quantity: 2, ingredient: { costPrice: 5 } }, { quantity: 0.5, ingredient: { costPrice: 4 } }],
+        id: 'p1',
+        name: 'Test',
+        salePrice: 20,
+        category: { name: 'Cat' },
+        recipeItems: [
+          { quantity: 2, ingredient: { costPrice: 5 } },
+          { quantity: 0.5, ingredient: { costPrice: 4 } },
+        ],
       };
       const result = (service as any).computeMetrics(product);
       expect(result.costPrice).toBeCloseTo(12);
@@ -50,14 +59,26 @@ describe('DashboardService', () => {
     });
 
     it('handles zero salePrice gracefully (marginPct = 0)', () => {
-      const product = { id: 'p2', name: 'Free', salePrice: 0, category: null, recipeItems: [{ quantity: 1, ingredient: { costPrice: 5 } }] };
+      const product = {
+        id: 'p2',
+        name: 'Free',
+        salePrice: 0,
+        category: null,
+        recipeItems: [{ quantity: 1, ingredient: { costPrice: 5 } }],
+      };
       const result = (service as any).computeMetrics(product);
       expect(result.marginPct).toBe(0);
       expect(result.categoryName).toBe('Sem Categoria');
     });
 
     it('handles zero costPrice gracefully (roi = 0)', () => {
-      const product = { id: 'p3', name: 'NoCost', salePrice: 10, category: { name: 'Cat' }, recipeItems: [] };
+      const product = {
+        id: 'p3',
+        name: 'NoCost',
+        salePrice: 10,
+        category: { name: 'Cat' },
+        recipeItems: [],
+      };
       const result = (service as any).computeMetrics(product);
       expect(result.costPrice).toBe(0);
       expect(result.roi).toBe(0);
@@ -65,11 +86,19 @@ describe('DashboardService', () => {
 
     it('calcula costPrice numérico quando quantity e costPrice são Decimal', () => {
       const product = {
-        id: 'p4', name: 'Dec', salePrice: new Prisma.Decimal('20'),
+        id: 'p4',
+        name: 'Dec',
+        salePrice: new Prisma.Decimal('20'),
         category: { name: 'Cat' },
         recipeItems: [
-          { quantity: new Prisma.Decimal('0.5'), ingredient: { costPrice: new Prisma.Decimal('10') } },
-          { quantity: new Prisma.Decimal('2'), ingredient: { costPrice: new Prisma.Decimal('3') } },
+          {
+            quantity: new Prisma.Decimal('0.5'),
+            ingredient: { costPrice: new Prisma.Decimal('10') },
+          },
+          {
+            quantity: new Prisma.Decimal('2'),
+            ingredient: { costPrice: new Prisma.Decimal('3') },
+          },
         ],
       };
       const result = (service as any).computeMetrics(product);
@@ -81,15 +110,22 @@ describe('DashboardService', () => {
 
   describe('getAllProducts', () => {
     it('maps prisma products to ProductMetrics', async () => {
-      mockPrisma.product.findMany.mockResolvedValue([{
-        id: 'p1', name: 'Pizza', salePrice: 45, category: { name: 'Pizzas' },
-        recipeItems: [{ quantity: 0.4, ingredient: { costPrice: 4.5 } }],
-      }]);
+      mockPrisma.product.findMany.mockResolvedValue([
+        {
+          id: 'p1',
+          name: 'Pizza',
+          salePrice: 45,
+          category: { name: 'Pizzas' },
+          recipeItems: [{ quantity: 0.4, ingredient: { costPrice: 4.5 } }],
+        },
+      ]);
       const result = await service.getAllProducts('rest-1');
       expect(result).toHaveLength(1);
       expect(result[0].costPrice).toBeCloseTo(1.8);
       expect(mockPrisma.product.findMany).toHaveBeenCalledWith(
-        expect.objectContaining({ where: { isActive: true, restaurantId: 'rest-1' } }),
+        expect.objectContaining({
+          where: { isActive: true, archivedAt: null, restaurantId: 'rest-1' },
+        }),
       );
     });
   });
@@ -97,16 +133,36 @@ describe('DashboardService', () => {
   describe('getOneProduct', () => {
     it('throws NotFoundException when product not in restaurant', async () => {
       mockPrisma.product.findFirst.mockResolvedValue(null);
-      await expect(service.getOneProduct('p-missing', 'rest-1')).rejects.toThrow(NotFoundException);
+      await expect(
+        service.getOneProduct('p-missing', 'rest-1'),
+      ).rejects.toThrow(NotFoundException);
     });
   });
 
   describe('getSummary', () => {
     it('returns correct high/medium/low counts', async () => {
       mockPrisma.product.findMany.mockResolvedValue([
-        { id: 'p1', name: 'High', salePrice: 100, category: { name: 'C' }, recipeItems: [{ quantity: 1, ingredient: { costPrice: 40 } }] },
-        { id: 'p2', name: 'Medium', salePrice: 100, category: { name: 'C' }, recipeItems: [{ quantity: 1, ingredient: { costPrice: 65 } }] },
-        { id: 'p3', name: 'Low', salePrice: 100, category: { name: 'C' }, recipeItems: [{ quantity: 1, ingredient: { costPrice: 80 } }] },
+        {
+          id: 'p1',
+          name: 'High',
+          salePrice: 100,
+          category: { name: 'C' },
+          recipeItems: [{ quantity: 1, ingredient: { costPrice: 40 } }],
+        },
+        {
+          id: 'p2',
+          name: 'Medium',
+          salePrice: 100,
+          category: { name: 'C' },
+          recipeItems: [{ quantity: 1, ingredient: { costPrice: 65 } }],
+        },
+        {
+          id: 'p3',
+          name: 'Low',
+          salePrice: 100,
+          category: { name: 'C' },
+          recipeItems: [{ quantity: 1, ingredient: { costPrice: 80 } }],
+        },
       ]);
       mockPrisma.ingredient.findMany.mockResolvedValue([]);
       const summary = await service.getSummary('rest-1');
@@ -115,7 +171,9 @@ describe('DashboardService', () => {
       expect(summary.mediumMarginCount).toBe(1);
       expect(summary.lowMarginCount).toBe(1);
       expect(mockPrisma.ingredient.findMany).toHaveBeenCalledWith(
-        expect.objectContaining({ where: { isActive: true, restaurantId: 'rest-1' } }),
+        expect.objectContaining({
+          where: { isActive: true, archivedAt: null, restaurantId: 'rest-1' },
+        }),
       );
     });
 
@@ -134,12 +192,19 @@ describe('DashboardService', () => {
   describe('getTopProfitable', () => {
     it('returns top 5 products sorted by margin descending', async () => {
       const makeProduct = (id: string, margin: number) => ({
-        id, name: `Prod ${id}`, salePrice: 100, category: { name: 'C' },
+        id,
+        name: `Prod ${id}`,
+        salePrice: 100,
+        category: { name: 'C' },
         recipeItems: [{ quantity: 1, ingredient: { costPrice: 100 - margin } }],
       });
       mockPrisma.product.findMany.mockResolvedValue([
-        makeProduct('p1', 10), makeProduct('p2', 50), makeProduct('p3', 30),
-        makeProduct('p4', 70), makeProduct('p5', 20), makeProduct('p6', 60),
+        makeProduct('p1', 10),
+        makeProduct('p2', 50),
+        makeProduct('p3', 30),
+        makeProduct('p4', 70),
+        makeProduct('p5', 20),
+        makeProduct('p6', 60),
       ]);
       const result = await service.getTopProfitable('rest-1');
       expect(result).toHaveLength(5);

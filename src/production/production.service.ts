@@ -4,10 +4,20 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { Prisma, ProductionStatus, RevisionStatus, Unit } from '@prisma/client';
+import {
+  Prisma,
+  ProductionStatus,
+  RevisionStatus,
+  StockMovementType,
+  Unit,
+} from '@prisma/client';
 import { PrismaService } from '../common/prisma.service';
-import { convertQuantity, CalculationError } from '../technical-sheets/calculation/units';
+import {
+  convertQuantity,
+  CalculationError,
+} from '../technical-sheets/calculation/units';
 import { TechnicalSheetsService } from '../technical-sheets/technical-sheets.service';
+import { StockService } from '../stock/stock.service';
 import type { SheetTotals } from '../technical-sheets/technical-sheets.types';
 import { CloseProductionOrderDto } from './dto/close-production-order.dto';
 import { CorrectProductionOrderDto } from './dto/correct-production-order.dto';
@@ -73,6 +83,7 @@ export class ProductionService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly technicalSheets: TechnicalSheetsService,
+    private readonly stock: StockService,
   ) {}
 
   async create(
@@ -121,9 +132,7 @@ export class ProductionService {
         : Number(revision.packagingCost) * scale);
     const otherCosts =
       dto.otherCosts ??
-      (revision.otherCosts === null
-        ? 0
-        : Number(revision.otherCosts) * scale);
+      (revision.otherCosts === null ? 0 : Number(revision.otherCosts) * scale);
 
     try {
       const order = await this.prisma.productionOrder.create({
@@ -172,6 +181,7 @@ export class ProductionService {
     const orders = await this.prisma.productionOrder.findMany({
       where: {
         restaurantId,
+        archivedAt: null,
         ...(query.status ? { status: query.status } : {}),
         ...(query.from || query.to
           ? { createdAt: { gte: query.from, lte: query.to } }
@@ -283,7 +293,7 @@ export class ProductionService {
           totals = await this.technicalSheets.calculateRevisionTotals(
             order.sheetRevisionId,
             restaurantId,
-            { plannedPortions: dto.plannedPortions! },
+            { plannedPortions: dto.plannedPortions },
           );
           plannedWeight = totals.targetUseful;
           plannedPortions = dto.plannedPortions!;
@@ -292,9 +302,7 @@ export class ProductionService {
         const baseYield = totals.yieldWeight;
         const currentWeight = this.numberOrNull(order.plannedWeight);
         const oldScale =
-          currentWeight !== null &&
-          baseYield !== null &&
-          baseYield > 0
+          currentWeight !== null && baseYield !== null && baseYield > 0
             ? currentWeight / baseYield
             : 1;
         scaleRatio = oldScale > 0 ? totals.scale / oldScale : totals.scale;
@@ -304,9 +312,7 @@ export class ProductionService {
         ...(hasMeta ? { plannedWeight, plannedPortions } : {}),
         ...(dto.packagingCost !== undefined
           ? { packagingCost: dto.packagingCost }
-          : hasMeta &&
-              scaleRatio !== null &&
-              order.packagingCost !== null
+          : hasMeta && scaleRatio !== null && order.packagingCost !== null
             ? { packagingCost: Number(order.packagingCost) * scaleRatio }
             : {}),
         ...(dto.otherCosts !== undefined
@@ -320,7 +326,9 @@ export class ProductionService {
         ...(dto.batches !== undefined ? { batches: dto.batches } : {}),
         ...(dto.shift !== undefined ? { shift: dto.shift } : {}),
         ...(dto.team !== undefined ? { team: dto.team } : {}),
-        ...(dto.startAt !== undefined ? { startAt: new Date(dto.startAt) } : {}),
+        ...(dto.startAt !== undefined
+          ? { startAt: new Date(dto.startAt) }
+          : {}),
         ...(dto.notes !== undefined ? { notes: dto.notes } : {}),
         version: { increment: 1 },
       };
@@ -345,7 +353,10 @@ export class ProductionService {
     });
   }
 
-  async start(id: string, restaurantId: string): Promise<ProductionOrderDetail> {
+  async start(
+    id: string,
+    restaurantId: string,
+  ): Promise<ProductionOrderDetail> {
     return this.prisma.$transaction(async (tx) => {
       const order = await tx.productionOrder.findFirst({
         where: { id, restaurantId },
@@ -369,8 +380,27 @@ export class ProductionService {
     });
   }
 
-  async cancel(id: string, restaurantId: string): Promise<ProductionOrderDetail> {
+  async cancel(
+    id: string,
+    userId: string,
+    restaurantId: string,
+  ): Promise<ProductionOrderDetail> {
     return this.prisma.$transaction(async (tx) => {
+      const order = await tx.productionOrder.findFirst({
+        where: { id, restaurantId },
+        select: {
+          id: true,
+          status: true,
+          sheetRevisionId: true,
+          consumptions: {
+            include: {
+              ingredient: { select: { id: true, name: true, unit: true } },
+            },
+          },
+        },
+      });
+      if (!order) throw new NotFoundException('Lote não encontrado');
+
       const result = await tx.productionOrder.updateMany({
         where: {
           id,
@@ -386,14 +416,34 @@ export class ProductionService {
       });
 
       if (result.count === 0) {
-        const exists = await tx.productionOrder.findFirst({
-          where: { id, restaurantId },
-          select: { id: true },
-        });
-        if (!exists) throw new NotFoundException('Lote não encontrado');
         throw new ConflictException(
           'Só é possível cancelar lote planejado ou em andamento',
         );
+      }
+
+      if (order.status === ProductionStatus.IN_PROGRESS) {
+        for (const consumption of order.consumptions ?? []) {
+          const quantity = convertQuantity(
+            Number(consumption.quantity),
+            consumption.unit,
+            consumption.ingredient.unit,
+          );
+          await this.stock.credit(tx, {
+            restaurantId,
+            ingredientId: consumption.ingredientId,
+            quantity,
+            type: StockMovementType.CONSUMPTION_REVERSAL,
+            unitCost:
+              consumption.unitPrice === null
+                ? null
+                : Number(consumption.unitPrice),
+            productionOrderId: order.id,
+            productionConsumptionId: consumption.id,
+            sheetRevisionId: order.sheetRevisionId,
+            createdBy: userId,
+            notes: 'Estorno do cancelamento do lote',
+          });
+        }
       }
 
       return this.reloadDetail(tx, id, restaurantId);
@@ -403,12 +453,13 @@ export class ProductionService {
   async addConsumption(
     id: string,
     dto: CreateConsumptionDto,
+    userId: string,
     restaurantId: string,
   ): Promise<ProductionConsumptionDetail> {
     return this.prisma.$transaction(async (tx) => {
       const order = await tx.productionOrder.findFirst({
         where: { id, restaurantId },
-        select: { id: true, status: true },
+        select: { id: true, status: true, sheetRevisionId: true },
       });
       if (!order) throw new NotFoundException('Lote não encontrado');
       if (order.status !== ProductionStatus.IN_PROGRESS) {
@@ -425,8 +476,13 @@ export class ProductionService {
       });
       if (!ingredient) throw new NotFoundException('Insumo não encontrado');
 
+      let quantityInIngredientUnit: number;
       try {
-        convertQuantity(dto.quantity, dto.unit, ingredient.unit);
+        quantityInIngredientUnit = convertQuantity(
+          dto.quantity,
+          dto.unit,
+          ingredient.unit,
+        );
       } catch (error) {
         if (error instanceof CalculationError) {
           throw new BadRequestException(error.message);
@@ -450,7 +506,21 @@ export class ProductionService {
             ingredient.priceHistory[0]?.changedAt ?? ingredient.createdAt,
           priceMissing: unitPrice === null,
         },
-        include: { ingredient: { select: { id: true, name: true, unit: true } } },
+        include: {
+          ingredient: { select: { id: true, name: true, unit: true } },
+        },
+      });
+
+      await this.stock.debit(tx, {
+        restaurantId,
+        ingredientId: ingredient.id,
+        quantity: quantityInIngredientUnit,
+        type: StockMovementType.CONSUMPTION,
+        unitCost: unitPrice,
+        productionOrderId: id,
+        productionConsumptionId: created.id,
+        sheetRevisionId: order.sheetRevisionId,
+        createdBy: userId,
       });
 
       return this.toConsumption(created);
@@ -461,12 +531,13 @@ export class ProductionService {
     id: string,
     consumptionId: string,
     dto: UpdateConsumptionDto,
+    userId: string,
     restaurantId: string,
   ): Promise<ProductionConsumptionDetail> {
     return this.prisma.$transaction(async (tx) => {
       const order = await tx.productionOrder.findFirst({
         where: { id, restaurantId },
-        select: { id: true, status: true },
+        select: { id: true, status: true, sheetRevisionId: true },
       });
       if (!order) throw new NotFoundException('Lote não encontrado');
       if (order.status !== ProductionStatus.IN_PROGRESS) {
@@ -477,14 +548,26 @@ export class ProductionService {
 
       const consumption = await tx.productionConsumption.findFirst({
         where: { id: consumptionId, orderId: id },
-        include: { ingredient: { select: { id: true, name: true, unit: true } } },
+        include: {
+          ingredient: { select: { id: true, name: true, unit: true } },
+        },
       });
       if (!consumption) throw new NotFoundException('Consumo não encontrado');
 
+      const oldQuantityInIngredientUnit = convertQuantity(
+        Number(consumption.quantity),
+        consumption.unit,
+        consumption.ingredient.unit,
+      );
       const quantity = dto.quantity ?? Number(consumption.quantity);
       const unit = dto.unit ?? consumption.unit;
+      let newQuantityInIngredientUnit: number;
       try {
-        convertQuantity(quantity, unit, consumption.ingredient.unit);
+        newQuantityInIngredientUnit = convertQuantity(
+          quantity,
+          unit,
+          consumption.ingredient.unit,
+        );
       } catch (error) {
         if (error instanceof CalculationError) {
           throw new BadRequestException(error.message);
@@ -500,8 +583,43 @@ export class ProductionService {
           ...(dto.sourceLot !== undefined ? { sourceLot: dto.sourceLot } : {}),
           ...(dto.notes !== undefined ? { notes: dto.notes } : {}),
         },
-        include: { ingredient: { select: { id: true, name: true, unit: true } } },
+        include: {
+          ingredient: { select: { id: true, name: true, unit: true } },
+        },
       });
+
+      const delta = newQuantityInIngredientUnit - oldQuantityInIngredientUnit;
+      if (Math.abs(delta) > 1e-9) {
+        const unitCost =
+          consumption.unitPrice === null ? null : Number(consumption.unitPrice);
+        if (delta > 0) {
+          await this.stock.debit(tx, {
+            restaurantId,
+            ingredientId: consumption.ingredientId,
+            quantity: delta,
+            type: StockMovementType.CONSUMPTION,
+            unitCost,
+            productionOrderId: id,
+            productionConsumptionId: consumptionId,
+            sheetRevisionId: order.sheetRevisionId,
+            createdBy: userId,
+            notes: 'Ajuste de consumo',
+          });
+        } else {
+          await this.stock.credit(tx, {
+            restaurantId,
+            ingredientId: consumption.ingredientId,
+            quantity: -delta,
+            type: StockMovementType.CONSUMPTION_REVERSAL,
+            unitCost,
+            productionOrderId: id,
+            productionConsumptionId: consumptionId,
+            sheetRevisionId: order.sheetRevisionId,
+            createdBy: userId,
+            notes: 'Ajuste de consumo',
+          });
+        }
+      }
 
       return this.toConsumption(updated);
     });
@@ -510,12 +628,13 @@ export class ProductionService {
   async removeConsumption(
     id: string,
     consumptionId: string,
+    userId: string,
     restaurantId: string,
   ): Promise<void> {
     return this.prisma.$transaction(async (tx) => {
       const order = await tx.productionOrder.findFirst({
         where: { id, restaurantId },
-        select: { id: true, status: true },
+        select: { id: true, status: true, sheetRevisionId: true },
       });
       if (!order) throw new NotFoundException('Lote não encontrado');
       if (order.status !== ProductionStatus.IN_PROGRESS) {
@@ -524,10 +643,36 @@ export class ProductionService {
         );
       }
 
+      const consumption = await tx.productionConsumption.findFirst({
+        where: { id: consumptionId, orderId: id },
+        include: { ingredient: { select: { id: true, unit: true } } },
+      });
+      if (!consumption) throw new NotFoundException('Consumo não encontrado');
+
       const result = await tx.productionConsumption.deleteMany({
         where: { id: consumptionId, orderId: id },
       });
-      if (result.count === 0) throw new NotFoundException('Consumo não encontrado');
+      if (result.count === 0)
+        throw new NotFoundException('Consumo não encontrado');
+
+      const quantity = convertQuantity(
+        Number(consumption.quantity),
+        consumption.unit,
+        consumption.ingredient.unit,
+      );
+      await this.stock.credit(tx, {
+        restaurantId,
+        ingredientId: consumption.ingredientId,
+        quantity,
+        type: StockMovementType.CONSUMPTION_REVERSAL,
+        unitCost:
+          consumption.unitPrice === null ? null : Number(consumption.unitPrice),
+        productionOrderId: id,
+        productionConsumptionId: consumption.id,
+        sheetRevisionId: order.sheetRevisionId,
+        createdBy: userId,
+        notes: 'Remoção de consumo',
+      });
     });
   }
 
@@ -580,7 +725,9 @@ export class ProductionService {
     dto: CloseProductionOrderDto,
   ): Prisma.ProductionOrderUpdateManyMutationInput {
     return {
-      ...(dto.actualWeight !== undefined ? { actualWeight: dto.actualWeight } : {}),
+      ...(dto.actualWeight !== undefined
+        ? { actualWeight: dto.actualWeight }
+        : {}),
       ...(dto.actualPortions !== undefined
         ? { actualPortions: dto.actualPortions }
         : {}),
@@ -669,12 +816,11 @@ export class ProductionService {
       });
       if (!order) throw new NotFoundException('Lote não encontrado');
       if (order.status !== ProductionStatus.IN_PROGRESS) {
-        throw new ConflictException('Só é possível fechar um lote em andamento');
+        throw new ConflictException(
+          'Só é possível fechar um lote em andamento',
+        );
       }
-      if (
-        dto.actualWeight === undefined ||
-        dto.actualPortions === undefined
-      ) {
+      if (dto.actualWeight === undefined || dto.actualPortions === undefined) {
         throw new BadRequestException(
           'Informe peso e porções reais para fechar o lote',
         );
@@ -709,7 +855,9 @@ export class ProductionService {
       });
 
       if (result.count === 0) {
-        throw new ConflictException('Só é possível fechar um lote em andamento');
+        throw new ConflictException(
+          'Só é possível fechar um lote em andamento',
+        );
       }
 
       return this.reloadDetail(tx, id, restaurantId);
@@ -739,7 +887,8 @@ export class ProductionService {
         dto.actualWeight !== undefined || dto.actualPortions !== undefined;
       let computedLeftover: number | undefined;
       if (weightChanged) {
-        const newWeight = dto.actualWeight ?? this.numberOrNull(order.actualWeight);
+        const newWeight =
+          dto.actualWeight ?? this.numberOrNull(order.actualWeight);
         const newPortions = dto.actualPortions ?? order.actualPortions;
         if (newWeight === null || newPortions === null) {
           throw new BadRequestException(

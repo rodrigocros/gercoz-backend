@@ -1,24 +1,37 @@
-import { Injectable, NotFoundException, ConflictException, BadRequestException } from '@nestjs/common';
+import {
+  Injectable,
+  NotFoundException,
+  ConflictException,
+  BadRequestException,
+} from '@nestjs/common';
 import { PrismaService } from '../common/prisma.service';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { CreateIngredientDto } from './dto/create-ingredient.dto';
 import { UpdateIngredientDto } from './dto/update-ingredient.dto';
 import { CreatePurchaseDto } from './dto/create-purchase.dto';
-import { Prisma, PurchaseSource } from '@prisma/client';
+import { Prisma, PurchaseSource, StockMovementType } from '@prisma/client';
+import { StockService } from '../stock/stock.service';
 
 @Injectable()
 export class IngredientsService {
   constructor(
     private prisma: PrismaService,
     private eventEmitter: EventEmitter2,
+    private stock: StockService,
   ) {}
 
-  async findAll(query: { isActive?: boolean; name?: string }, restaurantId: string) {
+  async findAll(
+    query: { isActive?: boolean; name?: string },
+    restaurantId: string,
+  ) {
     const ingredients = await this.prisma.ingredient.findMany({
       where: {
         restaurantId,
+        archivedAt: null,
         ...(query.isActive !== undefined ? { isActive: query.isActive } : {}),
-        ...(query.name ? { name: { contains: query.name, mode: 'insensitive' } } : {}),
+        ...(query.name
+          ? { name: { contains: query.name, mode: 'insensitive' } }
+          : {}),
       },
       orderBy: { name: 'asc' },
       include: {
@@ -52,7 +65,11 @@ export class IngredientsService {
     return { ...rest, purchaseCount: _count.purchases };
   }
 
-  async create(dto: CreateIngredientDto, _userId: string, restaurantId: string) {
+  async create(
+    dto: CreateIngredientDto,
+    _userId: string,
+    restaurantId: string,
+  ) {
     return this.prisma.ingredient.create({
       data: {
         name: dto.name,
@@ -68,8 +85,15 @@ export class IngredientsService {
     });
   }
 
-  async update(id: string, dto: UpdateIngredientDto, _userId: string, restaurantId: string) {
-    const existing = await this.prisma.ingredient.findFirst({ where: { id, restaurantId } });
+  async update(
+    id: string,
+    dto: UpdateIngredientDto,
+    _userId: string,
+    restaurantId: string,
+  ) {
+    const existing = await this.prisma.ingredient.findFirst({
+      where: { id, restaurantId },
+    });
     if (!existing) throw new NotFoundException(`Ingredient ${id} not found`);
 
     if (dto.unit && dto.unit !== existing.unit) {
@@ -77,7 +101,9 @@ export class IngredientsService {
         where: { ingredientId: id, restaurantId },
       });
       if (purchases > 0) {
-        throw new ConflictException('Não é possível alterar a unidade de um ingrediente com compras');
+        throw new ConflictException(
+          'Não é possível alterar a unidade de um ingrediente com compras',
+        );
       }
     }
 
@@ -85,7 +111,9 @@ export class IngredientsService {
       where: { id },
       data: {
         ...(dto.name !== undefined ? { name: dto.name } : {}),
-        ...(dto.description !== undefined ? { description: dto.description } : {}),
+        ...(dto.description !== undefined
+          ? { description: dto.description }
+          : {}),
         ...(dto.unit !== undefined ? { unit: dto.unit } : {}),
         ...(dto.minStock !== undefined ? { minStock: dto.minStock } : {}),
         ...(dto.isActive !== undefined ? { isActive: dto.isActive } : {}),
@@ -100,13 +128,16 @@ export class IngredientsService {
     restaurantId: string,
   ) {
     if (dto.quantity <= 0 || dto.totalValue <= 0) {
-      throw new BadRequestException('Quantidade e valor total devem ser maiores que zero');
+      throw new BadRequestException(
+        'Quantidade e valor total devem ser maiores que zero',
+      );
     }
 
     const ingredient = await this.prisma.ingredient.findFirst({
       where: { id: ingredientId, restaurantId },
     });
-    if (!ingredient) throw new NotFoundException(`Ingredient ${ingredientId} not found`);
+    if (!ingredient)
+      throw new NotFoundException(`Ingredient ${ingredientId} not found`);
 
     const supplier = await this.prisma.supplier.findFirst({
       where: { id: dto.supplierId, restaurantId },
@@ -114,7 +145,16 @@ export class IngredientsService {
     if (!supplier) throw new NotFoundException('Fornecedor não encontrado');
 
     const unitPrice = dto.totalValue / dto.quantity;
-    const purchasedAt = dto.purchasedAt ? new Date(dto.purchasedAt) : new Date();
+    const purchasedAt = dto.purchasedAt
+      ? new Date(dto.purchasedAt)
+      : new Date();
+    if (Number.isNaN(purchasedAt.getTime())) {
+      throw new BadRequestException('Data da compra inválida');
+    }
+    const expiryDate = dto.expiryDate ? new Date(dto.expiryDate) : null;
+    if (expiryDate && Number.isNaN(expiryDate.getTime())) {
+      throw new BadRequestException('Data de validade inválida');
+    }
 
     const result = await this.prisma.$transaction(async (tx) => {
       const latest = await tx.purchase.findFirst({
@@ -132,7 +172,10 @@ export class IngredientsService {
           unitPrice,
           totalValue: dto.totalValue,
           purchasedAt,
+          lot: dto.lot ?? null,
+          expiryDate,
           source: PurchaseSource.MANUAL,
+          invoiceNumber: dto.invoiceNumber ?? null,
           notes: dto.notes ?? null,
           createdBy: userId,
         },
@@ -140,27 +183,31 @@ export class IngredientsService {
       });
 
       const isMostRecent =
-        !latest || purchasedAt.getTime() >= new Date(latest.purchasedAt).getTime();
+        !latest ||
+        purchasedAt.getTime() >= new Date(latest.purchasedAt).getTime();
       const priceChanged =
         isMostRecent && Number(ingredient.costPrice) !== unitPrice;
       const supplierChanged =
         isMostRecent && (ingredient.supplierId ?? null) !== dto.supplierId;
 
-      const updateData: {
-        stock: { increment: number };
-        costPrice?: number;
-        supplierId?: string;
-      } = { stock: { increment: dto.quantity } };
+      await this.stock.credit(tx, {
+        restaurantId,
+        ingredientId,
+        quantity: dto.quantity,
+        type: StockMovementType.PURCHASE,
+        unitCost: unitPrice,
+        totalCost: dto.totalValue,
+        purchaseId: purchase.id,
+        createdBy: userId,
+        notes: dto.notes ?? null,
+      });
 
       if (isMostRecent) {
-        updateData.costPrice = unitPrice;
-        updateData.supplierId = dto.supplierId;
+        await tx.ingredient.update({
+          where: { id: ingredientId },
+          data: { costPrice: unitPrice, supplierId: dto.supplierId },
+        });
       }
-
-      await tx.ingredient.update({
-        where: { id: ingredientId },
-        data: updateData,
-      });
 
       if (priceChanged || supplierChanged) {
         await tx.ingredientPriceHistory.create({
@@ -191,12 +238,14 @@ export class IngredientsService {
     restaurantId: string,
     range?: { from?: Date; to?: Date },
   ) {
-    const where: any = { ingredientId, restaurantId };
-    if (range?.from || range?.to) {
-      where.purchasedAt = {};
-      if (range.from) where.purchasedAt.gte = range.from;
-      if (range.to) where.purchasedAt.lte = range.to;
-    }
+    const purchasedAt: Prisma.DateTimeFilter = {};
+    if (range?.from) purchasedAt.gte = range.from;
+    if (range?.to) purchasedAt.lte = range.to;
+    const where: Prisma.PurchaseWhereInput = {
+      ingredientId,
+      restaurantId,
+      ...(range?.from || range?.to ? { purchasedAt } : {}),
+    };
 
     return this.prisma.purchase.findMany({
       where,
@@ -205,21 +254,41 @@ export class IngredientsService {
     });
   }
 
-  async removePurchase(ingredientId: string, purchaseId: string, restaurantId: string) {
+  async removePurchase(
+    ingredientId: string,
+    purchaseId: string,
+    restaurantId: string,
+    userId?: string,
+  ) {
     const purchase = await this.prisma.purchase.findFirst({
       where: { id: purchaseId, ingredientId, restaurantId },
     });
-    if (!purchase) throw new NotFoundException(`Purchase ${purchaseId} not found`);
+    if (!purchase)
+      throw new NotFoundException(`Purchase ${purchaseId} not found`);
+    if (purchase.invoiceId) {
+      throw new ConflictException(
+        'Compra vinculada a uma nota de compra não pode ser excluída individualmente. Exclua a nota.',
+      );
+    }
 
     const result = await this.prisma.$transaction(async (tx) => {
       const ingredient = await tx.ingredient.findFirst({
         where: { id: ingredientId, restaurantId },
       });
-      if (!ingredient) throw new NotFoundException(`Ingredient ${ingredientId} not found`);
+      if (!ingredient)
+        throw new NotFoundException(`Ingredient ${ingredientId} not found`);
 
-      if (Number(ingredient.stock) < Number(purchase.quantity)) {
-        throw new ConflictException('Estoque insuficiente para estornar a compra');
-      }
+      await this.stock.debit(tx, {
+        restaurantId,
+        ingredientId,
+        quantity: Number(purchase.quantity),
+        type: StockMovementType.PURCHASE_REVERSAL,
+        unitCost: Number(purchase.unitPrice),
+        totalCost: Number(purchase.totalValue),
+        purchaseId: purchase.id,
+        createdBy: userId ?? purchase.createdBy,
+        notes: 'Exclusão de compra',
+      });
 
       await tx.purchase.delete({ where: { id: purchaseId } });
 
@@ -233,20 +302,12 @@ export class IngredientsService {
       const priceChanged = Number(ingredient.costPrice) !== newCostPrice;
       const supplierChanged = (ingredient.supplierId ?? null) !== newSupplierId;
 
-      const updateData: {
-        stock: { decrement: Prisma.Decimal | number };
-        costPrice?: number;
-        supplierId?: string | null;
-      } = { stock: { decrement: purchase.quantity } };
-
       if (priceChanged || supplierChanged) {
-        updateData.costPrice = newCostPrice;
-        updateData.supplierId = newSupplierId;
         await tx.ingredientPriceHistory.create({
           data: {
             ingredientId,
             price: newCostPrice,
-            changedBy: purchase.createdBy,
+            changedBy: userId ?? purchase.createdBy,
             supplierId: newSupplierId,
           },
         });
@@ -254,7 +315,11 @@ export class IngredientsService {
 
       const updated = await tx.ingredient.update({
         where: { id: ingredientId },
-        data: updateData,
+        data: {
+          ...(priceChanged || supplierChanged
+            ? { costPrice: newCostPrice, supplierId: newSupplierId }
+            : {}),
+        },
       });
 
       return { updated, priceChanged, newCostPrice };
@@ -271,7 +336,9 @@ export class IngredientsService {
   }
 
   async getPriceHistory(id: string, restaurantId: string) {
-    const existing = await this.prisma.ingredient.findFirst({ where: { id, restaurantId } });
+    const existing = await this.prisma.ingredient.findFirst({
+      where: { id, restaurantId },
+    });
     if (!existing) throw new NotFoundException(`Ingredient ${id} not found`);
 
     return this.prisma.ingredientPriceHistory.findMany({
@@ -282,8 +349,13 @@ export class IngredientsService {
   }
 
   async remove(id: string, restaurantId: string) {
-    const existing = await this.prisma.ingredient.findFirst({ where: { id, restaurantId } });
+    const existing = await this.prisma.ingredient.findFirst({
+      where: { id, restaurantId },
+    });
     if (!existing) throw new NotFoundException(`Ingredient ${id} not found`);
-    return this.prisma.ingredient.update({ where: { id }, data: { isActive: false } });
+    return this.prisma.ingredient.update({
+      where: { id },
+      data: { isActive: false },
+    });
   }
 }

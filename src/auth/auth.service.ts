@@ -1,4 +1,8 @@
-import { ForbiddenException, Injectable, UnauthorizedException } from '@nestjs/common';
+import {
+  ForbiddenException,
+  Injectable,
+  UnauthorizedException,
+} from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { PrismaService } from '../common/prisma.service';
 import { LoginDto } from './dto/login.dto';
@@ -48,9 +52,15 @@ export class AuthService {
     const membership = await this.prisma.userRestaurant.findUnique({
       where: { userId_restaurantId: { userId, restaurantId } },
     });
-    if (!membership) throw new ForbiddenException('Acesso negado a esta empresa');
+    if (!membership)
+      throw new ForbiddenException('Acesso negado a esta empresa');
 
-    return this.generateFullTokens(userId, userName, restaurantId, membership.role as string);
+    return this.generateFullTokens(
+      userId,
+      userName,
+      restaurantId,
+      membership.role,
+    );
   }
 
   async refresh(token: string) {
@@ -65,7 +75,12 @@ export class AuthService {
     }
 
     const membership = await this.prisma.userRestaurant.findUnique({
-      where: { userId_restaurantId: { userId: stored.userId, restaurantId: stored.restaurantId } },
+      where: {
+        userId_restaurantId: {
+          userId: stored.userId,
+          restaurantId: stored.restaurantId,
+        },
+      },
     });
 
     if (!membership) {
@@ -78,7 +93,7 @@ export class AuthService {
       stored.user.id,
       stored.user.name,
       stored.restaurantId,
-      membership.role as string,
+      membership.role,
     );
   }
 

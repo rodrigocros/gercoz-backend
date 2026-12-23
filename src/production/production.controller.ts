@@ -97,9 +97,9 @@ export class ProductionController {
   @Roles(UserRole.ADMIN, UserRole.CHEF)
   async cancel(
     @Param('id') id: string,
-    @CurrentUser() user: { restaurantId: string },
+    @CurrentUser() user: { userId: string; restaurantId: string },
   ) {
-    return this.productionService.cancel(id, user.restaurantId);
+    return this.productionService.cancel(id, user.userId, user.restaurantId);
   }
 
   @Post(':id/consumptions')
@@ -108,9 +108,14 @@ export class ProductionController {
   async addConsumption(
     @Param('id') id: string,
     @Body() dto: CreateConsumptionDto,
-    @CurrentUser() user: { restaurantId: string },
+    @CurrentUser() user: { userId: string; restaurantId: string },
   ) {
-    return this.productionService.addConsumption(id, dto, user.restaurantId);
+    return this.productionService.addConsumption(
+      id,
+      dto,
+      user.userId,
+      user.restaurantId,
+    );
   }
 
   @Patch(':id/consumptions/:consumptionId')
@@ -119,12 +124,13 @@ export class ProductionController {
     @Param('id') id: string,
     @Param('consumptionId') consumptionId: string,
     @Body() dto: UpdateConsumptionDto,
-    @CurrentUser() user: { restaurantId: string },
+    @CurrentUser() user: { userId: string; restaurantId: string },
   ) {
     return this.productionService.updateConsumption(
       id,
       consumptionId,
       dto,
+      user.userId,
       user.restaurantId,
     );
   }
@@ -135,11 +141,12 @@ export class ProductionController {
   async removeConsumption(
     @Param('id') id: string,
     @Param('consumptionId') consumptionId: string,
-    @CurrentUser() user: { restaurantId: string },
+    @CurrentUser() user: { userId: string; restaurantId: string },
   ) {
     return this.productionService.removeConsumption(
       id,
       consumptionId,
+      user.userId,
       user.restaurantId,
     );
   }

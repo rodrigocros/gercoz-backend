@@ -56,6 +56,7 @@ describe('SuppliersService', () => {
         expect.objectContaining({
           where: {
             restaurantId: 'rest-1',
+            archivedAt: null,
             isActive: true,
             name: { contains: 'ABC', mode: 'insensitive' },
           },
@@ -115,7 +116,10 @@ describe('SuppliersService', () => {
   describe('remove', () => {
     it('desativa em vez de excluir (isActive: false)', async () => {
       mockPrisma.supplier.findFirst.mockResolvedValue(existingSupplier);
-      mockPrisma.supplier.update.mockResolvedValue({ ...existingSupplier, isActive: false });
+      mockPrisma.supplier.update.mockResolvedValue({
+        ...existingSupplier,
+        isActive: false,
+      });
       await service.remove('sup-1', 'rest-1');
       expect(mockPrisma.supplier.update).toHaveBeenCalledWith({
         where: { id: 'sup-1' },
@@ -125,7 +129,9 @@ describe('SuppliersService', () => {
 
     it('lança NotFoundException ao remover fornecedor de outro restaurante', async () => {
       mockPrisma.supplier.findFirst.mockResolvedValue(null);
-      await expect(service.remove('sup-1', 'rest-other')).rejects.toThrow(NotFoundException);
+      await expect(service.remove('sup-1', 'rest-other')).rejects.toThrow(
+        NotFoundException,
+      );
       expect(mockPrisma.supplier.update).not.toHaveBeenCalled();
     });
   });

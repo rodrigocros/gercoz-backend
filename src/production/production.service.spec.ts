@@ -10,10 +10,12 @@ import {
   Prisma,
   ProductionStatus,
   RevisionStatus,
+  StockMovementType,
   Unit,
 } from '@prisma/client';
 import { PrismaService } from '../common/prisma.service';
 import { TechnicalSheetsService } from '../technical-sheets/technical-sheets.service';
+import { StockService } from '../stock/stock.service';
 import { ProductionService } from './production.service';
 
 const revisionFixture = {
@@ -85,6 +87,11 @@ const mockTechnicalSheets = {
   calculateRevisionTotals: jest.fn(),
 };
 
+const mockStock = {
+  debit: jest.fn(),
+  credit: jest.fn(),
+};
+
 const totalsFixture = (overrides: Record<string, unknown> = {}) => ({
   targetUseful: 3.6,
   usefulWeight: 3.6,
@@ -120,6 +127,7 @@ describe('ProductionService — criação e leitura', () => {
         ProductionService,
         { provide: PrismaService, useValue: mockPrisma },
         { provide: TechnicalSheetsService, useValue: mockTechnicalSheets },
+        { provide: StockService, useValue: mockStock },
       ],
     }).compile();
     service = module.get(ProductionService);
@@ -383,6 +391,7 @@ describe('ProductionService — criação e leitura', () => {
       expect.objectContaining({
         where: {
           restaurantId: 'rest-1',
+          archivedAt: null,
           status: ProductionStatus.PLANNED,
           createdAt: { gte: from, lte: to },
         },
@@ -437,10 +446,16 @@ describe('ProductionService — criação e leitura', () => {
   it('inclui os desvios do lote para ADMIN/CHEF', async () => {
     mockPrisma.productionOrder.findFirst.mockResolvedValue({
       ...orderFixture(),
-      deviations: [{
-        id: 'dev-1', code: 'DV-2026-0001', status: 'OPEN', severity: 'HIGH',
-        requirement: 'Temperatura', openedAt: new Date('2026-12-14T10:00:00Z'),
-      }],
+      deviations: [
+        {
+          id: 'dev-1',
+          code: 'DV-2026-0001',
+          status: 'OPEN',
+          severity: 'HIGH',
+          requirement: 'Temperatura',
+          openedAt: new Date('2026-12-14T10:00:00Z'),
+        },
+      ],
     });
     const result = await service.findOne('order-1', 'rest-1');
     expect(result.deviations).toEqual([
@@ -480,6 +495,7 @@ describe('ProductionService — ciclo', () => {
           },
         },
         { provide: TechnicalSheetsService, useValue: mockTechnicalSheets },
+        { provide: StockService, useValue: mockStock },
       ],
     }).compile();
     service = module.get(ProductionService);
@@ -496,9 +512,7 @@ describe('ProductionService — ciclo', () => {
     tx.productionOrder.updateMany.mockResolvedValue({ count: 1 });
     tx.productionOrder.findFirst
       .mockResolvedValueOnce(orderFixture({ version: 1 }))
-      .mockResolvedValueOnce(
-        orderFixture({ version: 2, plannedPortions: 30 }),
-      );
+      .mockResolvedValueOnce(orderFixture({ version: 2, plannedPortions: 30 }));
 
     const result = await service.update(
       'order-1',
@@ -666,7 +680,9 @@ describe('ProductionService — ciclo', () => {
     mockTechnicalSheets.calculateRevisionTotals.mockResolvedValue(
       totalsFixture({ targetUseful: 5, scale: 5 / 3.6 }),
     );
-    tx.productionOrder.findFirst.mockResolvedValue(orderFixture({ version: 1 }));
+    tx.productionOrder.findFirst.mockResolvedValue(
+      orderFixture({ version: 1 }),
+    );
 
     await expect(
       service.update(
@@ -730,7 +746,10 @@ describe('ProductionService — ciclo', () => {
   });
 
   it('recusa iniciar lote que não está planejado', async () => {
-    tx.productionOrder.findFirst.mockResolvedValue({ id: 'order-1', startAt: null });
+    tx.productionOrder.findFirst.mockResolvedValue({
+      id: 'order-1',
+      startAt: null,
+    });
     tx.productionOrder.updateMany.mockResolvedValue({ count: 0 });
 
     await expect(service.start('order-1', 'rest-1')).rejects.toThrow(
@@ -744,7 +763,7 @@ describe('ProductionService — ciclo', () => {
       orderFixture({ status: ProductionStatus.CANCELLED, version: 2 }),
     );
 
-    const result = await service.cancel('order-1', 'rest-1');
+    const result = await service.cancel('order-1', 'user-1', 'rest-1');
 
     expect(tx.productionOrder.updateMany).toHaveBeenCalledWith({
       where: {
@@ -760,6 +779,66 @@ describe('ProductionService — ciclo', () => {
       },
     });
     expect(result.status).toBe(ProductionStatus.CANCELLED);
+    expect(mockStock.credit).not.toHaveBeenCalled();
+  });
+
+  it('cancela lote em andamento e estorna os consumos registrados', async () => {
+    tx.productionOrder.findFirst
+      .mockResolvedValueOnce({
+        id: 'order-1',
+        status: ProductionStatus.IN_PROGRESS,
+        sheetRevisionId: 'rev-1',
+        consumptions: [
+          {
+            id: 'cons-1',
+            ingredientId: 'ing-1',
+            quantity: new Prisma.Decimal('500'),
+            unit: Unit.G,
+            unitPrice: new Prisma.Decimal('2.5'),
+            ingredient: { id: 'ing-1', name: 'Farinha', unit: Unit.KG },
+          },
+          {
+            id: 'cons-2',
+            ingredientId: 'ing-2',
+            quantity: new Prisma.Decimal('1'),
+            unit: Unit.KG,
+            unitPrice: null,
+            ingredient: { id: 'ing-2', name: 'Sal', unit: Unit.KG },
+          },
+        ],
+      })
+      .mockResolvedValueOnce(
+        orderFixture({ status: ProductionStatus.CANCELLED, version: 2 }),
+      );
+    tx.productionOrder.updateMany.mockResolvedValue({ count: 1 });
+
+    await service.cancel('order-1', 'user-1', 'rest-1');
+
+    expect(mockStock.credit).toHaveBeenCalledTimes(2);
+    expect(mockStock.credit).toHaveBeenCalledWith(
+      tx,
+      expect.objectContaining({
+        restaurantId: 'rest-1',
+        ingredientId: 'ing-1',
+        quantity: 0.5,
+        type: StockMovementType.CONSUMPTION_REVERSAL,
+        unitCost: 2.5,
+        productionOrderId: 'order-1',
+        productionConsumptionId: 'cons-1',
+        sheetRevisionId: 'rev-1',
+        createdBy: 'user-1',
+      }),
+    );
+    expect(mockStock.credit).toHaveBeenCalledWith(
+      tx,
+      expect.objectContaining({
+        ingredientId: 'ing-2',
+        quantity: 1,
+        type: StockMovementType.CONSUMPTION_REVERSAL,
+        unitCost: null,
+        createdBy: 'user-1',
+      }),
+    );
   });
 
   it('recusa cancelar lote fechado', async () => {
@@ -768,7 +847,7 @@ describe('ProductionService — ciclo', () => {
       orderFixture({ status: ProductionStatus.CLOSED }),
     );
 
-    await expect(service.cancel('order-1', 'rest-1')).rejects.toThrow(
+    await expect(service.cancel('order-1', 'user-1', 'rest-1')).rejects.toThrow(
       ConflictException,
     );
   });
@@ -811,6 +890,7 @@ describe('ProductionService — consumos', () => {
           },
         },
         { provide: TechnicalSheetsService, useValue: mockTechnicalSheets },
+        { provide: StockService, useValue: mockStock },
       ],
     }).compile();
     service = module.get(ProductionService);
@@ -838,6 +918,7 @@ describe('ProductionService — consumos', () => {
     const result = await service.addConsumption(
       'order-1',
       { ingredientId: 'ing-1', quantity: 500, unit: Unit.G },
+      'user-1',
       'rest-1',
     );
 
@@ -858,6 +939,83 @@ describe('ProductionService — consumos', () => {
     );
     expect(result.quantityInIngredientUnit).toBe(0.5);
     expect(result.lineCost).toBe(1.25);
+  });
+
+  it('debita estoque na unidade do insumo ao registrar o consumo', async () => {
+    tx.productionOrder.findFirst.mockResolvedValue({
+      id: 'order-1',
+      status: ProductionStatus.IN_PROGRESS,
+      sheetRevisionId: 'rev-1',
+    });
+    tx.ingredient.findFirst.mockResolvedValue(ingredientFixture());
+    tx.productionConsumption.create.mockResolvedValue({
+      id: 'cons-1',
+      ingredientId: 'ing-1',
+      quantity: new Prisma.Decimal('500'),
+      unit: Unit.G,
+      sourceLot: null,
+      unitPrice: new Prisma.Decimal('2.5'),
+      priceValidFrom: new Date('2026-11-01T00:00:00Z'),
+      priceMissing: false,
+      notes: null,
+      ingredient: { id: 'ing-1', name: 'Farinha', unit: Unit.KG },
+    });
+
+    await service.addConsumption(
+      'order-1',
+      { ingredientId: 'ing-1', quantity: 500, unit: Unit.G },
+      'user-1',
+      'rest-1',
+    );
+
+    expect(mockStock.debit).toHaveBeenCalledWith(
+      tx,
+      expect.objectContaining({
+        restaurantId: 'rest-1',
+        ingredientId: 'ing-1',
+        quantity: 0.5,
+        type: StockMovementType.CONSUMPTION,
+        unitCost: 2.5,
+        productionOrderId: 'order-1',
+        productionConsumptionId: 'cons-1',
+        sheetRevisionId: 'rev-1',
+        createdBy: 'user-1',
+      }),
+    );
+    expect(
+      tx.productionConsumption.create.mock.invocationCallOrder[0],
+    ).toBeLessThan(mockStock.debit.mock.invocationCallOrder[0]);
+  });
+
+  it('bloqueia consumo quando o estoque é insuficiente', async () => {
+    tx.productionOrder.findFirst.mockResolvedValue({
+      id: 'order-1',
+      status: ProductionStatus.IN_PROGRESS,
+      sheetRevisionId: 'rev-1',
+    });
+    tx.ingredient.findFirst.mockResolvedValue(
+      ingredientFixture({ stock: new Prisma.Decimal('0.2') }),
+    );
+    tx.productionConsumption.create.mockResolvedValue({
+      id: 'cons-1',
+      ingredientId: 'ing-1',
+      quantity: new Prisma.Decimal('500'),
+      unit: Unit.G,
+      ingredient: { id: 'ing-1', name: 'Farinha', unit: Unit.KG },
+    });
+    mockStock.debit.mockRejectedValueOnce(
+      new ConflictException('Estoque insuficiente para Farinha'),
+    );
+
+    await expect(
+      service.addConsumption(
+        'order-1',
+        { ingredientId: 'ing-1', quantity: 500, unit: Unit.G },
+        'user-1',
+        'rest-1',
+      ),
+    ).rejects.toThrow(ConflictException);
+    expect(mockStock.debit).toHaveBeenCalled();
   });
 
   it('marca preço ausente como incompleto, sem virar zero', async () => {
@@ -884,6 +1042,7 @@ describe('ProductionService — consumos', () => {
     const result = await service.addConsumption(
       'order-1',
       { ingredientId: 'ing-1', quantity: 1, unit: Unit.KG },
+      'user-1',
       'rest-1',
     );
 
@@ -910,6 +1069,7 @@ describe('ProductionService — consumos', () => {
       service.addConsumption(
         'order-1',
         { ingredientId: 'ing-1', quantity: 1, unit: Unit.L },
+        'user-1',
         'rest-1',
       ),
     ).rejects.toThrow(BadRequestException);
@@ -925,6 +1085,7 @@ describe('ProductionService — consumos', () => {
       service.addConsumption(
         'order-1',
         { ingredientId: 'ing-1', quantity: 1, unit: Unit.KG },
+        'user-1',
         'rest-1',
       ),
     ).rejects.toThrow(ConflictException);
@@ -941,6 +1102,7 @@ describe('ProductionService — consumos', () => {
       service.addConsumption(
         'order-1',
         { ingredientId: 'ing-x', quantity: 1, unit: Unit.KG },
+        'user-1',
         'rest-2',
       ),
     ).rejects.toThrow(NotFoundException);
@@ -979,6 +1141,7 @@ describe('ProductionService — consumos', () => {
       'order-1',
       'cons-1',
       { quantity: 750 },
+      'user-1',
       'rest-1',
     );
 
@@ -989,6 +1152,71 @@ describe('ProductionService — consumos', () => {
     });
     expect(result.unitPrice).toBe(2.5);
     expect(result.lineCost).toBe(1.875);
+    expect(mockStock.debit).toHaveBeenCalledWith(
+      tx,
+      expect.objectContaining({
+        ingredientId: 'ing-1',
+        quantity: 0.25,
+        type: StockMovementType.CONSUMPTION,
+        unitCost: 2.5,
+        productionOrderId: 'order-1',
+        productionConsumptionId: 'cons-1',
+        createdBy: 'user-1',
+      }),
+    );
+  });
+
+  it('estorna a diferença ao reduzir a quantidade do consumo', async () => {
+    tx.productionOrder.findFirst.mockResolvedValue({
+      id: 'order-1',
+      status: ProductionStatus.IN_PROGRESS,
+      sheetRevisionId: 'rev-1',
+    });
+    tx.productionConsumption.findFirst.mockResolvedValue({
+      id: 'cons-1',
+      orderId: 'order-1',
+      ingredientId: 'ing-1',
+      quantity: new Prisma.Decimal('500'),
+      unit: Unit.G,
+      unitPrice: new Prisma.Decimal('2.5'),
+      sourceLot: null,
+      notes: null,
+      ingredient: { id: 'ing-1', name: 'Farinha', unit: Unit.KG },
+    });
+    tx.productionConsumption.update.mockResolvedValue({
+      id: 'cons-1',
+      ingredientId: 'ing-1',
+      quantity: new Prisma.Decimal('250'),
+      unit: Unit.G,
+      sourceLot: null,
+      unitPrice: new Prisma.Decimal('2.5'),
+      priceValidFrom: new Date('2026-11-01T00:00:00Z'),
+      priceMissing: false,
+      notes: null,
+      ingredient: { id: 'ing-1', name: 'Farinha', unit: Unit.KG },
+    });
+
+    await service.updateConsumption(
+      'order-1',
+      'cons-1',
+      { quantity: 250 },
+      'user-1',
+      'rest-1',
+    );
+
+    expect(mockStock.credit).toHaveBeenCalledWith(
+      tx,
+      expect.objectContaining({
+        ingredientId: 'ing-1',
+        quantity: 0.25,
+        type: StockMovementType.CONSUMPTION_REVERSAL,
+        unitCost: 2.5,
+        productionOrderId: 'order-1',
+        productionConsumptionId: 'cons-1',
+        createdBy: 'user-1',
+      }),
+    );
+    expect(mockStock.debit).not.toHaveBeenCalled();
   });
 
   it('recusa editar consumo de lote fechado', async () => {
@@ -998,7 +1226,13 @@ describe('ProductionService — consumos', () => {
     });
 
     await expect(
-      service.updateConsumption('order-1', 'cons-1', { quantity: 750 }, 'rest-1'),
+      service.updateConsumption(
+        'order-1',
+        'cons-1',
+        { quantity: 750 },
+        'user-1',
+        'rest-1',
+      ),
     ).rejects.toThrow(ConflictException);
   });
 });
@@ -1007,7 +1241,7 @@ describe('ProductionService — remoção de consumo', () => {
   let service: ProductionService;
   const tx = {
     productionOrder: { findFirst: jest.fn() },
-    productionConsumption: { deleteMany: jest.fn() },
+    productionConsumption: { findFirst: jest.fn(), deleteMany: jest.fn() },
   };
 
   beforeEach(async () => {
@@ -1023,6 +1257,7 @@ describe('ProductionService — remoção de consumo', () => {
           },
         },
         { provide: TechnicalSheetsService, useValue: mockTechnicalSheets },
+        { provide: StockService, useValue: mockStock },
       ],
     }).compile();
     service = module.get(ProductionService);
@@ -1033,22 +1268,42 @@ describe('ProductionService — remoção de consumo', () => {
       id: 'order-1',
       status: ProductionStatus.IN_PROGRESS,
     });
+    tx.productionConsumption.findFirst.mockResolvedValue({
+      id: 'cons-1',
+      ingredientId: 'ing-1',
+      quantity: new Prisma.Decimal('1000'),
+      unit: Unit.G,
+      unitPrice: new Prisma.Decimal('2.5'),
+      ingredient: { id: 'ing-1', unit: Unit.KG },
+    });
     tx.productionConsumption.deleteMany.mockResolvedValue({ count: 1 });
 
     await expect(
-      service.removeConsumption('order-1', 'cons-1', 'rest-1'),
+      service.removeConsumption('order-1', 'cons-1', 'user-1', 'rest-1'),
     ).resolves.toBeUndefined();
 
     expect(tx.productionConsumption.deleteMany).toHaveBeenCalledWith({
       where: { id: 'cons-1', orderId: 'order-1' },
     });
+    expect(mockStock.credit).toHaveBeenCalledWith(
+      tx,
+      expect.objectContaining({
+        ingredientId: 'ing-1',
+        quantity: 1,
+        type: StockMovementType.CONSUMPTION_REVERSAL,
+        unitCost: 2.5,
+        productionOrderId: 'order-1',
+        productionConsumptionId: 'cons-1',
+        createdBy: 'user-1',
+      }),
+    );
   });
 
   it('não encontra lote na remoção de consumo', async () => {
     tx.productionOrder.findFirst.mockResolvedValue(null);
 
     await expect(
-      service.removeConsumption('order-1', 'cons-1', 'rest-2'),
+      service.removeConsumption('order-1', 'cons-1', 'user-1', 'rest-2'),
     ).rejects.toThrow(NotFoundException);
   });
 
@@ -1059,7 +1314,7 @@ describe('ProductionService — remoção de consumo', () => {
     });
 
     await expect(
-      service.removeConsumption('order-1', 'cons-1', 'rest-1'),
+      service.removeConsumption('order-1', 'cons-1', 'user-1', 'rest-1'),
     ).rejects.toThrow(ConflictException);
   });
 
@@ -1068,10 +1323,10 @@ describe('ProductionService — remoção de consumo', () => {
       id: 'order-1',
       status: ProductionStatus.IN_PROGRESS,
     });
-    tx.productionConsumption.deleteMany.mockResolvedValue({ count: 0 });
+    tx.productionConsumption.findFirst.mockResolvedValue(null);
 
     await expect(
-      service.removeConsumption('order-1', 'cons-x', 'rest-1'),
+      service.removeConsumption('order-1', 'cons-x', 'user-1', 'rest-1'),
     ).rejects.toThrow(NotFoundException);
   });
 });
@@ -1096,6 +1351,7 @@ describe('ProductionService — controles', () => {
           },
         },
         { provide: TechnicalSheetsService, useValue: mockTechnicalSheets },
+        { provide: StockService, useValue: mockStock },
       ],
     }).compile();
     service = module.get(ProductionService);
@@ -1227,6 +1483,7 @@ describe('ProductionService — fechamento e correção', () => {
           },
         },
         { provide: TechnicalSheetsService, useValue: mockTechnicalSheets },
+        { provide: StockService, useValue: mockStock },
       ],
     }).compile();
     service = module.get(ProductionService);
@@ -1286,6 +1543,8 @@ describe('ProductionService — fechamento e correção', () => {
     expect(result.summary.leftoverWeight).toBe(0);
     expect(result.summary.leftoverValue).toBe(0);
     expect(result.summary.costPerPortion).toBeCloseTo(200 / 22, 10);
+    expect(mockStock.debit).not.toHaveBeenCalled();
+    expect(mockStock.credit).not.toHaveBeenCalled();
   });
 
   it('grava a sobra calculada quando há excedente de peso', async () => {

@@ -52,7 +52,7 @@ const plItemFixture = {
   unit: Unit.KG,
   yieldRole: YieldRole.CONTRIBUTING,
   fc: 1.1,
-  fco: null,
+  fco: 1.3,
   notes: null,
   ingredient: plIngredient,
 };
@@ -203,7 +203,7 @@ describe('TechnicalSheetsService — envio e aprovação', () => {
         where: { id: 'rev-1' },
         data: { status: RevisionStatus.IN_REVIEW },
       });
-      expect(result).toEqual(submitted);
+      expect(result).toMatchObject(submitted);
     });
 
     it('lança ConflictException para revisão já aprovada', async () => {
@@ -315,7 +315,7 @@ describe('TechnicalSheetsService — envio e aprovação', () => {
       expect(updateArg.data.validFrom).toBe(updateArg.data.approvedAt);
       // Sem fator referenciado nos itens, a checagem de congelamento nem consulta o banco.
       expect(mockPrisma.yieldCatalogFactor.findMany).not.toHaveBeenCalled();
-      expect(result).toEqual(approvedRevision);
+      expect(result).toMatchObject(approvedRevision);
     });
 
     it('supersede a aprovação anterior da mesma ficha com o mesmo instante', async () => {
@@ -381,6 +381,7 @@ describe('TechnicalSheetsService — envio e aprovação', () => {
     it('recusa aprovar revisão cujo fator não existe mais no catálogo', async () => {
       mockPrisma.technicalSheetRevision.findFirst.mockResolvedValue({
         ...inReviewRevision,
+        yieldWeight: 1,
         items: [
           {
             ...pcItemFixture,
@@ -408,6 +409,7 @@ describe('TechnicalSheetsService — envio e aprovação', () => {
     it('aprova revisão com fatores existentes no catálogo', async () => {
       mockPrisma.technicalSheetRevision.findFirst.mockResolvedValue({
         ...inReviewRevision,
+        yieldWeight: 1,
         items: [
           {
             ...pcItemFixture,
@@ -696,6 +698,112 @@ describe('TechnicalSheetsService — envio e aprovação', () => {
         ).not.toHaveBeenCalled();
         expect(mockPrisma.technicalSheetRevision.update).not.toHaveBeenCalled();
         expect(mockPrisma.auditLog.create).not.toHaveBeenCalled();
+      });
+    });
+
+    describe('coerência rendimento × PC dos contribuintes', () => {
+      it('bloqueia aprovação quando rendimento excede o total de PC dos contribuintes', async () => {
+        mockPrisma.technicalSheetRevision.findFirst
+          .mockResolvedValueOnce({ ...inReviewRevision, yieldWeight: 4 })
+          .mockResolvedValueOnce({ ...inReviewRevision, yieldWeight: 4 });
+
+        await expect(
+          service.approveRevision('sheet-1', 'rev-2', 'user-9', 'rest-1'),
+        ).rejects.toThrow(/excede o total de PC dos itens contribuintes/);
+
+        expect(
+          mockPrisma.technicalSheetRevision.updateMany,
+        ).not.toHaveBeenCalled();
+        expect(mockPrisma.technicalSheetRevision.update).not.toHaveBeenCalled();
+        expect(mockPrisma.auditLog.create).not.toHaveBeenCalled();
+      });
+
+      it('aceita rendimento igual ao total de PC dos contribuintes', async () => {
+        mockPrisma.technicalSheetRevision.findFirst
+          .mockResolvedValueOnce(inReviewRevision)
+          .mockResolvedValueOnce(inReviewRevision)
+          .mockResolvedValueOnce(approvedRevision);
+        mockPrisma.technicalSheetRevision.update.mockResolvedValue(
+          approvedRevision,
+        );
+
+        await service.approveRevision('sheet-1', 'rev-2', 'user-9', 'rest-1');
+
+        expect(mockPrisma.technicalSheetRevision.update).toHaveBeenCalled();
+      });
+
+      it('não bloqueia quando não há item contribuinte com PC calculável', async () => {
+        const onlyAuxiliary = {
+          ...inReviewRevision,
+          yieldWeight: 1,
+          standardPortion: 100,
+          portionUnit: Unit.G,
+          items: [
+            {
+              ...plItemFixture,
+              base: MeasurementBase.DIRECT,
+              quantity: 1,
+              unit: Unit.L,
+              yieldRole: YieldRole.AUXILIARY,
+              fc: null,
+              fco: null,
+              ingredient: {
+                ...plIngredient,
+                id: 'ing-water',
+                name: 'Água',
+                unit: Unit.L,
+                costPrice: 0,
+              },
+            },
+          ],
+        };
+        mockPrisma.technicalSheetRevision.findFirst
+          .mockResolvedValueOnce(onlyAuxiliary)
+          .mockResolvedValueOnce(onlyAuxiliary)
+          .mockResolvedValueOnce(approvedRevision);
+        mockPrisma.technicalSheetRevision.update.mockResolvedValue(
+          approvedRevision,
+        );
+
+        await service.approveRevision('sheet-1', 'rev-2', 'user-9', 'rest-1');
+
+        expect(mockPrisma.technicalSheetRevision.update).toHaveBeenCalledWith(
+          expect.objectContaining({
+            data: expect.objectContaining({
+              status: RevisionStatus.APPROVED,
+            }),
+          }),
+        );
+      });
+
+      it('não bloqueia em modo COMPONENT pois o rendimento é derivado', async () => {
+        const componentRevision = {
+          ...inReviewRevision,
+          yieldMode: YieldMode.COMPONENT,
+          yieldWeight: null,
+          standardPortion: 100,
+          portionUnit: Unit.G,
+          items: [
+            {
+              ...pbItemFixture,
+              base: MeasurementBase.PL,
+              quantity: 1,
+              fc: 1,
+              fco: 2.8,
+            },
+          ],
+        };
+        mockPrisma.technicalSheetRevision.findFirst
+          .mockResolvedValueOnce(componentRevision)
+          .mockResolvedValueOnce(componentRevision)
+          .mockResolvedValueOnce(approvedRevision);
+        mockPrisma.technicalSheetRevision.update.mockResolvedValue(
+          approvedRevision,
+        );
+
+        await service.approveRevision('sheet-1', 'rev-2', 'user-9', 'rest-1');
+
+        expect(mockPrisma.technicalSheetRevision.update).toHaveBeenCalled();
       });
     });
 

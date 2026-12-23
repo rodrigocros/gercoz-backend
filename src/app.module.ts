@@ -19,6 +19,9 @@ import { TechnicalSheetsModule } from './technical-sheets/technical-sheets.modul
 import { YieldsModule } from './yields/yields.module';
 import { ProductionModule } from './production/production.module';
 import { DeviationsModule } from './deviations/deviations.module';
+import { StockModule } from './stock/stock.module';
+import { PurchaseInvoicesModule } from './purchase-invoices/purchase-invoices.module';
+import { TestCleanupModule } from './test-cleanup/test-cleanup.module';
 import { JwtAuthGuard } from './auth/guards/jwt-auth.guard';
 import { RolesGuard } from './auth/guards/roles.guard';
 
@@ -40,6 +43,9 @@ import { RolesGuard } from './auth/guards/roles.guard';
     YieldsModule,
     ProductionModule,
     DeviationsModule,
+    StockModule,
+    PurchaseInvoicesModule,
+    TestCleanupModule,
   ],
   controllers: [AppController],
   providers: [

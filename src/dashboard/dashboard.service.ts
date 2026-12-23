@@ -29,10 +29,14 @@ export class DashboardService {
     name: string;
     salePrice: Prisma.Decimal | number;
     category?: { name: string } | null;
-    recipeItems: { quantity: Prisma.Decimal | number; ingredient: { costPrice: Prisma.Decimal | number } }[];
+    recipeItems: {
+      quantity: Prisma.Decimal | number;
+      ingredient: { costPrice: Prisma.Decimal | number };
+    }[];
   }): ProductMetrics {
     const costPrice = product.recipeItems.reduce(
-      (sum, item) => sum + Number(item.quantity) * Number(item.ingredient.costPrice),
+      (sum, item) =>
+        sum + Number(item.quantity) * Number(item.ingredient.costPrice),
       0,
     );
     const salePrice = Number(product.salePrice);
@@ -55,17 +59,26 @@ export class DashboardService {
 
   async getAllProducts(restaurantId: string): Promise<ProductMetrics[]> {
     const products = await this.prisma.product.findMany({
-      where: { isActive: true, restaurantId },
-      include: { category: true, recipeItems: { include: { ingredient: true } } },
+      where: { isActive: true, archivedAt: null, restaurantId },
+      include: {
+        category: true,
+        recipeItems: { include: { ingredient: true } },
+      },
       orderBy: { name: 'asc' },
     });
     return products.map((p) => this.computeMetrics(p));
   }
 
-  async getOneProduct(id: string, restaurantId: string): Promise<ProductMetrics> {
+  async getOneProduct(
+    id: string,
+    restaurantId: string,
+  ): Promise<ProductMetrics> {
     const product = await this.prisma.product.findFirst({
       where: { id, restaurantId },
-      include: { category: true, recipeItems: { include: { ingredient: true } } },
+      include: {
+        category: true,
+        recipeItems: { include: { ingredient: true } },
+      },
     });
     if (!product) throw new NotFoundException(`Product ${id} not found`);
     return this.computeMetrics(product);
@@ -73,22 +86,39 @@ export class DashboardService {
 
   async getSummary(restaurantId: string) {
     const metrics = await this.getAllProducts(restaurantId);
-    const avgMarginPct = metrics.reduce((s, m) => s + m.marginPct, 0) / (metrics.length || 1);
-    const avgRoi = metrics.reduce((s, m) => s + m.roi, 0) / (metrics.length || 1);
+    const avgMarginPct =
+      metrics.reduce((s, m) => s + m.marginPct, 0) / (metrics.length || 1);
+    const avgRoi =
+      metrics.reduce((s, m) => s + m.roi, 0) / (metrics.length || 1);
     const sorted = [...metrics].sort((a, b) => b.margin - a.margin);
 
-    const ingredients = await this.prisma.ingredient.findMany({ where: { isActive: true, restaurantId } });
-    const lowStock = ingredients.filter((i) => Number(i.stock) <= Number(i.minStock));
+    const ingredients = await this.prisma.ingredient.findMany({
+      where: { isActive: true, archivedAt: null, restaurantId },
+    });
+    const lowStock = ingredients.filter(
+      (i) => Number(i.stock) <= Number(i.minStock),
+    );
 
     return {
       totalProducts: metrics.length,
       avgMarginPct: +avgMarginPct.toFixed(2),
       avgRoi: +avgRoi.toFixed(2),
-      highMarginCount: metrics.filter((m) => m.classification === 'ALTO').length,
-      mediumMarginCount: metrics.filter((m) => m.classification === 'MEDIO').length,
-      lowMarginCount: metrics.filter((m) => m.classification === 'BAIXO').length,
-      mostProfitableProduct: sorted[0] ? { name: sorted[0].name, margin: sorted[0].margin, roi: sorted[0].roi } : null,
-      leastProfitableProduct: sorted[sorted.length - 1] ? { name: sorted[sorted.length - 1].name, margin: sorted[sorted.length - 1].margin, roi: sorted[sorted.length - 1].roi } : null,
+      highMarginCount: metrics.filter((m) => m.classification === 'ALTO')
+        .length,
+      mediumMarginCount: metrics.filter((m) => m.classification === 'MEDIO')
+        .length,
+      lowMarginCount: metrics.filter((m) => m.classification === 'BAIXO')
+        .length,
+      mostProfitableProduct: sorted[0]
+        ? { name: sorted[0].name, margin: sorted[0].margin, roi: sorted[0].roi }
+        : null,
+      leastProfitableProduct: sorted[sorted.length - 1]
+        ? {
+            name: sorted[sorted.length - 1].name,
+            margin: sorted[sorted.length - 1].margin,
+            roi: sorted[sorted.length - 1].roi,
+          }
+        : null,
       ingredientsLowStock: lowStock,
     };
   }

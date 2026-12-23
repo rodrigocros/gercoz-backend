@@ -219,8 +219,8 @@ describe('computeTotals', () => {
       expect(totals.plannedPortions).toBe(28);
       expect(totals.leftover).toBe(0);
       expect(totals.leftoverValue).toBe(0);
-      expect(Number(totals.costPerKgUseful!.toFixed(2))).toBe(2.24);
-      expect(Number(totals.costPerPortion!.toFixed(2))).toBe(0.22);
+      expect(Number(totals.costPerKgUseful.toFixed(2))).toBe(2.24);
+      expect(Number(totals.costPerPortion.toFixed(2))).toBe(0.22);
       expect(totals.missingPrices).toEqual([]);
       expect(totals.costComplete).toBe(true);
       // Preço zero é preço válido: a água entra com custo 0.
@@ -242,10 +242,30 @@ describe('computeTotals', () => {
         lineCost: 6,
       });
       expect(totals.purchaseNeeds).toEqual([
-        { ingredientId: 'ing-rice', ingredientName: 'Arroz', quantity: 1, unit: Unit.KG },
-        { ingredientId: 'ing-water', ingredientName: 'Água', quantity: 2, unit: Unit.L },
-        { ingredientId: 'ing-oil', ingredientName: 'Óleo', quantity: 0.03, unit: Unit.L },
-        { ingredientId: 'ing-salt', ingredientName: 'Sal', quantity: 0.01, unit: Unit.KG },
+        {
+          ingredientId: 'ing-rice',
+          ingredientName: 'Arroz',
+          quantity: 1,
+          unit: Unit.KG,
+        },
+        {
+          ingredientId: 'ing-water',
+          ingredientName: 'Água',
+          quantity: 2,
+          unit: Unit.L,
+        },
+        {
+          ingredientId: 'ing-oil',
+          ingredientName: 'Óleo',
+          quantity: 0.03,
+          unit: Unit.L,
+        },
+        {
+          ingredientId: 'ing-salt',
+          ingredientName: 'Sal',
+          quantity: 0.01,
+          unit: Unit.KG,
+        },
       ]);
     });
 
@@ -265,7 +285,7 @@ describe('computeTotals', () => {
       expect(totals.plannedPortions).toBe(26);
       expect(totals.leftover).toBe(0);
       expect(totals.costTotal).toBeCloseTo(6.26, 10);
-      expect(Number(totals.costPerPortion!.toFixed(2))).toBe(0.24);
+      expect(Number(totals.costPerPortion.toFixed(2))).toBe(0.24);
     });
   });
 
@@ -399,17 +419,14 @@ describe('computeTotals', () => {
       expect(totals.packagingCost).toBeCloseTo(1, 10);
       expect(totals.otherCosts).toBeCloseTo(1.5, 10);
       expect(totals.costTotal).toBeCloseTo(72.5 * 0.5 + 2.5, 10);
-      expect(totals.costPerPortion).toBeCloseTo(
-        (72.5 * 0.5 + 2.5) / 25,
-        10,
-      );
+      expect(totals.costPerPortion).toBeCloseTo((72.5 * 0.5 + 2.5) / 25, 10);
       expect(totals.purchaseNeeds[0].quantity).toBeCloseTo(3.625, 10);
     });
 
     it('recusa porções planejadas que excedem o rendimento', () => {
-      expect(() =>
-        computeTotals({ ...revision, plannedPortions: 51 }),
-      ).toThrow(CalculationError);
+      expect(() => computeTotals({ ...revision, plannedPortions: 51 })).toThrow(
+        CalculationError,
+      );
     });
   });
 
@@ -461,7 +478,7 @@ describe('computeTotals', () => {
       ]);
       expect(totals.items[0].lineCost).toBeCloseTo(10.375, 10);
       expect(totals.items[0].children).toHaveLength(1);
-      expect(totals.items[0].children![0]).toMatchObject({
+      expect(totals.items[0].children[0]).toMatchObject({
         name: 'Arroz',
         inputQuantity: 4,
         unit: Unit.KG,
@@ -476,7 +493,7 @@ describe('computeTotals', () => {
 
       expect(totals.scale).toBeCloseTo(0.5, 10);
       expect(totals.costTotal).toBeCloseTo(10.375 * 0.5, 10);
-      expect(totals.items[0].children![0].lineCost).toBeCloseTo(5, 10);
+      expect(totals.items[0].children[0].lineCost).toBeCloseTo(5, 10);
     });
   });
 
@@ -783,18 +800,16 @@ describe('computeTotals', () => {
     });
 
     it('recusa porção zero, sobra negativa de meta e metas duplas', () => {
-      expect(() =>
-        computeTotals({ ...revision, standardPortion: 0 }),
-      ).toThrow(CalculationError);
+      expect(() => computeTotals({ ...revision, standardPortion: 0 })).toThrow(
+        CalculationError,
+      );
 
       expect(() =>
-        computeTotals(
-          {
-            ...revision,
-            yieldWeight: 2,
-            plannedPortions: 20,
-          },
-        ),
+        computeTotals({
+          ...revision,
+          yieldWeight: 2,
+          plannedPortions: 20,
+        }),
       ).toThrow(CalculationError);
 
       expect(() =>
@@ -883,14 +898,20 @@ describe('TechnicalSheetsService — prévia de cálculo', () => {
       'rest-1',
     );
 
-    expect(mockPrisma.yieldCatalogFactor.findUnique).toHaveBeenNthCalledWith(1, {
-      where: { id: 'f-fc' },
-      select: { id: true, fator: true },
-    });
-    expect(mockPrisma.yieldCatalogFactor.findUnique).toHaveBeenNthCalledWith(2, {
-      where: { id: 'f-fco' },
-      select: { id: true, fator: true },
-    });
+    expect(mockPrisma.yieldCatalogFactor.findUnique).toHaveBeenNthCalledWith(
+      1,
+      {
+        where: { id: 'f-fc' },
+        select: { id: true, fator: true },
+      },
+    );
+    expect(mockPrisma.yieldCatalogFactor.findUnique).toHaveBeenNthCalledWith(
+      2,
+      {
+        where: { id: 'f-fco' },
+        select: { id: true, fator: true },
+      },
+    );
 
     // PB = 3,6 / 0,72 × 1,1 = 5,5 kg × R$ 5,50 = R$ 30,25.
     expect(result.costTotal).toBeCloseTo(30.25, 6);
@@ -987,5 +1008,47 @@ describe('TechnicalSheetsService — prévia de cálculo', () => {
     ).rejects.toThrow(
       new BadRequestException('Informe porções ou peso, mas não ambos'),
     );
+  });
+});
+
+describe('contributingPcTotal na prévia', () => {
+  it('expõe a soma dos PC dos contribuintes convertida para a unidade de rendimento', () => {
+    const totals = computeTotals(
+      baseRevision({
+        yieldWeight: 3.6,
+        standardPortion: 150,
+        items: [
+          ingredientItem({
+            base: MeasurementBase.PC,
+            quantity: 3.6,
+            unit: Unit.KG,
+            fc: 1.1,
+            fco: 0.72,
+            ingredient: chicken,
+          }),
+        ],
+      }),
+    );
+
+    expect(totals.contributingPcTotal).toBeCloseTo(3.6, 10);
+  });
+
+  it('retorna null quando não há item contribuinte com PC calculável', () => {
+    const totals = computeTotals(
+      baseRevision({
+        yieldWeight: 1,
+        items: [
+          ingredientItem({
+            base: MeasurementBase.DIRECT,
+            quantity: 1,
+            unit: Unit.L,
+            ingredient: water,
+            yieldRole: YieldRole.AUXILIARY,
+          }),
+        ],
+      }),
+    );
+
+    expect(totals.contributingPcTotal).toBeNull();
   });
 });

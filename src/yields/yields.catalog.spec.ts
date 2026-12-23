@@ -53,6 +53,7 @@ describe('YieldsService — catálogo', () => {
 
     expect(mockPrisma.yieldCatalogFactor.findMany).toHaveBeenCalledWith({
       where: {
+        archivedAt: null,
         categoryId: 'cat-1',
         foodId: 'food-1',
         methodId: 'met-1',
@@ -96,7 +97,11 @@ describe('YieldsService — catálogo', () => {
       { id: 'cat-1', name: 'Aves' },
     ]);
     mockPrisma.yieldFood.findMany.mockResolvedValue([
-      { id: 'food-1', name: 'Coxa de frango', categories: [{ categoryId: 'cat-1' }] },
+      {
+        id: 'food-1',
+        name: 'Coxa de frango',
+        categories: [{ categoryId: 'cat-1' }],
+      },
     ]);
     mockPrisma.yieldMethod.findMany.mockResolvedValue([
       { id: 'met-1', name: 'Assada' },
@@ -121,15 +126,17 @@ describe('YieldsService — catálogo', () => {
 
     expect(result).toEqual({
       categories: [{ id: 'cat-1', name: 'Aves' }],
-      foods: [
-        { id: 'food-1', name: 'Coxa de frango', categoryIds: ['cat-1'] },
-      ],
+      foods: [{ id: 'food-1', name: 'Coxa de frango', categoryIds: ['cat-1'] }],
       methods: [{ id: 'met-1', name: 'Assada' }],
       factorTypes: [{ id: 'type-1', name: 'FCy publicado (PC/PL)' }],
       presentations: [{ id: 'pres-1', name: 'Cadastro manual' }],
       statuses: [{ id: 'st-1', name: 'Cadastro manual' }],
       sources: [
-        { id: 'src-1', name: 'Pereira (2017), UFCG', url: 'https://example.com' },
+        {
+          id: 'src-1',
+          name: 'Pereira (2017), UFCG',
+          url: 'https://example.com',
+        },
       ],
       denominators: [{ id: 'den-1', name: 'Peso cru limpo' }],
       numerators: [{ id: 'num-1', name: 'Peso após cocção' }],

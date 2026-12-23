@@ -238,6 +238,7 @@ describe('TechnicalSheetsService', () => {
       expect(mockPrisma.technicalSheet.findMany).toHaveBeenCalledWith({
         where: {
           restaurantId: 'rest-1',
+          archivedAt: null,
           name: { contains: 'frango', mode: 'insensitive' },
         },
         orderBy: { name: 'asc' },
@@ -256,7 +257,7 @@ describe('TechnicalSheetsService', () => {
 
       expect(mockPrisma.technicalSheet.findMany).toHaveBeenCalledWith(
         expect.objectContaining({
-          where: { restaurantId: 'rest-1', isActive: false },
+          where: { restaurantId: 'rest-1', archivedAt: null, isActive: false },
         }),
       );
     });
@@ -296,7 +297,7 @@ describe('TechnicalSheetsService', () => {
         where: {
           status: 'APPROVED',
           supersededAt: null,
-          sheet: { restaurantId: 'rest-1' },
+          sheet: { restaurantId: 'rest-1', archivedAt: null },
         },
         select: {
           id: true,
@@ -319,7 +320,9 @@ describe('TechnicalSheetsService', () => {
 
     it('devolve lista vazia quando não há revisão aprovada', async () => {
       mockPrisma.technicalSheetRevision.findMany.mockResolvedValue([]);
-      await expect(service.findApprovedRevisions('rest-1')).resolves.toEqual([]);
+      await expect(service.findApprovedRevisions('rest-1')).resolves.toEqual(
+        [],
+      );
     });
   });
 

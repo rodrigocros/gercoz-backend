@@ -35,6 +35,8 @@ export interface TargetOverride {
 export interface TotalsRevision {
   name?: string;
   yieldWeight: number | null;
+  /** Soma dos PC dos itens contribuintes, na unidade de rendimento (null sem contribuintes com PC). */
+  contributingPcTotal?: number | null;
   yieldUnit: Unit;
   yieldMode?: YieldMode;
   standardPortion: number | null;
@@ -80,6 +82,8 @@ export interface ApprovedRevisionSummary {
   sheetId: string;
   sheet: { id: string; code: string; name: string };
   yieldWeight: number | null;
+  /** Soma dos PC dos itens contribuintes, na unidade de rendimento (null sem contribuintes com PC). */
+  contributingPcTotal?: number | null;
   yieldUnit: Unit;
   yieldMode?: YieldMode;
   standardPortion: number | null;
@@ -95,6 +99,8 @@ export interface SheetTotals {
   scale: number;
   yieldMode: YieldMode;
   yieldWeight: number | null;
+  /** Soma dos PC dos itens contribuintes, na unidade de rendimento (null sem contribuintes com PC). */
+  contributingPcTotal?: number | null;
   yieldUnit: Unit;
   standardPortion: number | null;
   portionUnit: Unit;

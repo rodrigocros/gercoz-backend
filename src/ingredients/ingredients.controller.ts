@@ -1,6 +1,15 @@
 import {
-  Controller, Get, Post, Patch, Delete,
-  Body, Param, Query, HttpCode, HttpStatus, UseGuards,
+  Controller,
+  Get,
+  Post,
+  Patch,
+  Delete,
+  Body,
+  Param,
+  Query,
+  HttpCode,
+  HttpStatus,
+  UseGuards,
 } from '@nestjs/common';
 import { IngredientsService } from './ingredients.service';
 import { CreateIngredientDto } from './dto/create-ingredient.dto';
@@ -22,8 +31,12 @@ export class IngredientsController {
     @Query() query: { isActive?: string; name?: string },
     @CurrentUser() user: { restaurantId: string },
   ) {
-    const isActive = query.isActive !== undefined ? query.isActive === 'true' : undefined;
-    return this.ingredientsService.findAll({ isActive, name: query.name }, user.restaurantId);
+    const isActive =
+      query.isActive !== undefined ? query.isActive === 'true' : undefined;
+    return this.ingredientsService.findAll(
+      { isActive, name: query.name },
+      user.restaurantId,
+    );
   }
 
   @Get(':id/price-history')
@@ -41,7 +54,12 @@ export class IngredientsController {
     @Body() dto: CreatePurchaseDto,
     @CurrentUser() user: { userId: string; restaurantId: string },
   ) {
-    return this.ingredientsService.createPurchase(id, dto, user.userId, user.restaurantId);
+    return this.ingredientsService.createPurchase(
+      id,
+      dto,
+      user.userId,
+      user.restaurantId,
+    );
   }
 
   @Get(':id/purchases')
@@ -63,9 +81,14 @@ export class IngredientsController {
   async removePurchase(
     @Param('id') id: string,
     @Param('purchaseId') purchaseId: string,
-    @CurrentUser() user: { restaurantId: string },
+    @CurrentUser() user: { userId: string; restaurantId: string },
   ) {
-    return this.ingredientsService.removePurchase(id, purchaseId, user.restaurantId);
+    return this.ingredientsService.removePurchase(
+      id,
+      purchaseId,
+      user.restaurantId,
+      user.userId,
+    );
   }
 
   @Get(':id')
@@ -91,7 +114,12 @@ export class IngredientsController {
     @Body() dto: UpdateIngredientDto,
     @CurrentUser() user: { userId: string; restaurantId: string },
   ) {
-    return this.ingredientsService.update(id, dto, user.userId, user.restaurantId);
+    return this.ingredientsService.update(
+      id,
+      dto,
+      user.userId,
+      user.restaurantId,
+    );
   }
 
   @Delete(':id')

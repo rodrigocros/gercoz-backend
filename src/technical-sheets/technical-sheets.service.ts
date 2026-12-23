@@ -15,11 +15,7 @@ import {
   YieldRole,
 } from '@prisma/client';
 import { PrismaService } from '../common/prisma.service';
-import {
-  CalculationError,
-  convertQuantity,
-  dimensionOf,
-} from './calculation/units';
+import { CalculationError, dimensionOf } from './calculation/units';
 import { buildRevisionCsv, CsvRevision } from './csv';
 import { CalculateDto } from './dto/calculate.dto';
 import { CreateRevisionDto } from './dto/create-revision.dto';
@@ -145,6 +141,7 @@ export class TechnicalSheetsService {
     const sheets = await this.prisma.technicalSheet.findMany({
       where: {
         restaurantId,
+        archivedAt: null,
         ...(query.isActive !== undefined ? { isActive: query.isActive } : {}),
         ...(query.name
           ? { name: { contains: query.name, mode: 'insensitive' } }
@@ -182,7 +179,7 @@ export class TechnicalSheetsService {
       where: {
         status: RevisionStatus.APPROVED,
         supersededAt: null,
-        sheet: { restaurantId },
+        sheet: { restaurantId, archivedAt: null },
       },
       select: {
         id: true,
@@ -324,7 +321,7 @@ export class TechnicalSheetsService {
     userId: string,
     restaurantId: string,
   ) {
-    return this.prisma.$transaction(async (tx) => {
+    const revision = await this.prisma.$transaction(async (tx) => {
       const sheet = await tx.technicalSheet.findFirst({
         where: { id: sheetId, restaurantId },
         select: { id: true },
@@ -418,6 +415,7 @@ export class TechnicalSheetsService {
         include: this.revisionDetailInclude,
       });
     });
+    return this.attachTotals(revision, restaurantId);
   }
 
   async getRevision(sheetId: string, revisionId: string, restaurantId: string) {
@@ -448,7 +446,7 @@ export class TechnicalSheetsService {
     try {
       const totalsRevision = dto.revisionId
         ? await this.loadTotalsRevision(dto.revisionId, restaurantId)
-        : await this.totalsFromContent(dto.revision!, restaurantId);
+        : await this.totalsFromContent(dto.revision, restaurantId);
 
       return computeTotals(totalsRevision, {
         plannedPortions: dto.plannedPortions,
@@ -535,7 +533,7 @@ export class TechnicalSheetsService {
     dto: UpdateRevisionDto,
     restaurantId: string,
   ) {
-    return this.prisma.$transaction(async (tx) => {
+    const updated = await this.prisma.$transaction(async (tx) => {
       const revision = await tx.technicalSheetRevision.findFirst({
         where: { id: revisionId, sheetId, sheet: { restaurantId } },
       });
@@ -553,6 +551,7 @@ export class TechnicalSheetsService {
         include: this.revisionDetailInclude,
       });
     });
+    return this.attachTotals(updated, restaurantId);
   }
 
   async submitRevision(
@@ -560,7 +559,7 @@ export class TechnicalSheetsService {
     revisionId: string,
     restaurantId: string,
   ) {
-    return this.prisma.$transaction(async (tx) => {
+    const submitted = await this.prisma.$transaction(async (tx) => {
       const revision = await tx.technicalSheetRevision.findFirst({
         where: { id: revisionId, sheetId, sheet: { restaurantId } },
       });
@@ -581,6 +580,7 @@ export class TechnicalSheetsService {
         include: this.revisionDetailInclude,
       });
     });
+    return this.attachTotals(submitted, restaurantId);
   }
 
   async approveRevision(
@@ -629,6 +629,21 @@ export class TechnicalSheetsService {
         throw error;
       }
 
+      const yieldMode = revision.yieldMode ?? YieldMode.FORMULATION;
+      if (
+        yieldMode !== YieldMode.COMPONENT &&
+        totals.contributingPcTotal !== undefined &&
+        totals.contributingPcTotal !== null &&
+        Number(totals.yieldWeight ?? revision.yieldWeight ?? 0) >
+          totals.contributingPcTotal + 1e-6
+      ) {
+        const fmt = (value: number) =>
+          value.toLocaleString('pt-BR', { maximumFractionDigits: 4 });
+        throw new BadRequestException(
+          `Rendimento informado (${fmt(Number(totals.yieldWeight ?? revision.yieldWeight ?? 0))} ${revision.yieldUnit}) excede o total de PC dos itens contribuintes (${fmt(totals.contributingPcTotal)} ${revision.yieldUnit})`,
+        );
+      }
+
       const now = new Date();
       const plannedPortions = totals.plannedPortions;
       const snapshotYield = totals.yieldWeight ?? revision.yieldWeight;
@@ -670,11 +685,27 @@ export class TechnicalSheetsService {
         },
       });
 
-      return tx.technicalSheetRevision.findFirst({
+      const approved = await tx.technicalSheetRevision.findFirst({
         where: { id: revisionId, sheetId, sheet: { restaurantId } },
         include: this.revisionDetailInclude,
       });
+      return { ...approved, totals };
     });
+  }
+
+  private async attachTotals<T extends { id: string }>(
+    revision: T,
+    restaurantId: string,
+  ) {
+    try {
+      const totals = await this.calculateRevisionTotals(
+        revision.id,
+        restaurantId,
+      );
+      return { ...revision, totals };
+    } catch {
+      return revision;
+    }
   }
 
   private async loadTotalsRevision(
@@ -952,8 +983,7 @@ export class TechnicalSheetsService {
       const contributors = revision.items.filter(
         (item) =>
           item.yieldRole === YieldRole.CONTRIBUTING ||
-          (item.yieldRole == null &&
-            item.base !== MeasurementBase.DIRECT),
+          (item.yieldRole == null && item.base !== MeasurementBase.DIRECT),
       );
       if (contributors.length === 0)
         throw new BadRequestException(

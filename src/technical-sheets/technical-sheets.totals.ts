@@ -1,4 +1,9 @@
-import { MeasurementBase, SheetItemKind, YieldMode, YieldRole } from '@prisma/client';
+import {
+  MeasurementBase,
+  SheetItemKind,
+  YieldMode,
+  YieldRole,
+} from '@prisma/client';
 import { costAssignedToPortions, costOfQuantity } from './calculation/cost';
 import { deriveMeasurements, subrecipeFactor } from './calculation/purchase';
 import { CalculationError, convertQuantity } from './calculation/units';
@@ -36,7 +41,9 @@ function floorWithTolerance(value: number): number {
   return Math.floor(value + LEFTOVER_EPSILON);
 }
 
-export function resolveYieldRole(item: Pick<TotalsItem, 'base' | 'yieldRole'>): YieldRole {
+export function resolveYieldRole(
+  item: Pick<TotalsItem, 'base' | 'yieldRole'>,
+): YieldRole {
   const role =
     item.yieldRole ??
     (item.base === MeasurementBase.DIRECT
@@ -68,7 +75,11 @@ function componentYield(revision: TotalsRevision): number {
       if (!ingredient) {
         throw new CalculationError('Item de insumo sem insumo vinculado');
       }
-      const quantity = convertQuantity(item.quantity, item.unit, ingredient.unit);
+      const quantity = convertQuantity(
+        item.quantity,
+        item.unit,
+        ingredient.unit,
+      );
       const { pc } = deriveMeasurements(item.base, quantity, item.fc, item.fco);
       if (pc === null) {
         throw new CalculationError(
@@ -91,7 +102,11 @@ function componentYield(revision: TotalsRevision): number {
       item.unit,
       subrecipe.yieldUnit,
     );
-    sum += convertQuantity(parentQuantity, subrecipe.yieldUnit, revision.yieldUnit);
+    sum += convertQuantity(
+      parentQuantity,
+      subrecipe.yieldUnit,
+      revision.yieldUnit,
+    );
     contributors += 1;
   }
 
@@ -120,6 +135,46 @@ export function resolveBaseYield(revision: TotalsRevision): number {
     );
   }
   return revision.yieldWeight;
+}
+
+/**
+ * Soma dos PC (na unidade de rendimento) dos itens que contribuem para o
+ * rendimento. Itens auxiliares/incorporados e DIRECT não entram.
+ */
+export function contributingPcTotal(revision: TotalsRevision): number | null {
+  let sum = 0;
+  let contributors = 0;
+  for (const item of revision.items) {
+    if (resolveYieldRole(item) !== YieldRole.CONTRIBUTING) continue;
+    if (item.kind === SheetItemKind.INGREDIENT) {
+      const ingredient = item.ingredient;
+      if (!ingredient) continue;
+      const quantity = convertQuantity(
+        item.quantity,
+        item.unit,
+        ingredient.unit,
+      );
+      const { pc } = deriveMeasurements(item.base, quantity, item.fc, item.fco);
+      if (pc === null) continue;
+      sum += convertQuantity(pc, ingredient.unit, revision.yieldUnit);
+      contributors += 1;
+      continue;
+    }
+    const subrecipe = item.subrecipe;
+    if (!subrecipe) continue;
+    const parentQuantity = convertQuantity(
+      item.quantity,
+      item.unit,
+      subrecipe.yieldUnit,
+    );
+    sum += convertQuantity(
+      parentQuantity,
+      subrecipe.yieldUnit,
+      revision.yieldUnit,
+    );
+    contributors += 1;
+  }
+  return contributors > 0 ? sum : null;
 }
 
 function addPurchaseNeed(
@@ -166,7 +221,9 @@ function expandItem(
       item.fco,
     );
     const costBasis =
-      item.base === MeasurementBase.DIRECT ? quantityInIngredientUnit : derived.pb;
+      item.base === MeasurementBase.DIRECT
+        ? quantityInIngredientUnit
+        : derived.pb;
     if (costBasis === null) {
       throw new CalculationError(
         `Não foi possível derivar o PB do item ${ingredient.name}`,
@@ -221,8 +278,13 @@ function expandItem(
   const children = subrecipe.items.map((child) =>
     expandItem(child, factor, accumulator),
   );
-  const childrenCostComplete = children.every((child) => child.lineCost !== null);
-  const childrenCost = children.reduce((sum, child) => sum + (child.lineCost ?? 0), 0);
+  const childrenCostComplete = children.every(
+    (child) => child.lineCost !== null,
+  );
+  const childrenCost = children.reduce(
+    (sum, child) => sum + (child.lineCost ?? 0),
+    0,
+  );
   const extras =
     ((subrecipe.packagingCost ?? 0) + (subrecipe.otherCosts ?? 0)) * factor;
   accumulator.cost += extras;
@@ -271,7 +333,11 @@ export function computeTotals(
   const portionInYieldUnit =
     standardPortion === null
       ? null
-      : convertQuantity(standardPortion, revision.portionUnit, revision.yieldUnit);
+      : convertQuantity(
+          standardPortion,
+          revision.portionUnit,
+          revision.yieldUnit,
+        );
 
   let targetUseful: number;
   let scale: number;
@@ -284,12 +350,14 @@ export function computeTotals(
         'Porção padrão é obrigatória para meta em porções',
       );
     }
-    const portions = target!.plannedPortions!;
+    const portions = target.plannedPortions;
     if (!(portions > 0)) {
-      throw new CalculationError('Porções planejadas devem ser maiores que zero');
+      throw new CalculationError(
+        'Porções planejadas devem ser maiores que zero',
+      );
     }
     targetUseful = convertQuantity(
-      portions * standardPortion!,
+      portions * standardPortion,
       revision.portionUnit,
       revision.yieldUnit,
     );
@@ -297,7 +365,7 @@ export function computeTotals(
     plannedPortions = portions;
     leftover = 0;
   } else if (hasWeightTarget) {
-    const weight = target!.plannedWeight!;
+    const weight = target.plannedWeight;
     if (!(weight > 0)) {
       throw new CalculationError('Peso planejado deve ser maior que zero');
     }
@@ -305,7 +373,9 @@ export function computeTotals(
     scale = targetUseful / baseYield;
     if (portionInYieldUnit !== null) {
       plannedPortions = floorWithTolerance(targetUseful / portionInYieldUnit);
-      leftover = snapNearZero(targetUseful - plannedPortions * portionInYieldUnit);
+      leftover = snapNearZero(
+        targetUseful - plannedPortions * portionInYieldUnit,
+      );
     } else {
       plannedPortions = null;
       leftover = null;
@@ -366,12 +436,15 @@ export function computeTotals(
       ? assignedCost / plannedPortions
       : null;
 
+  const pcTotal = contributingPcTotal(revision);
+
   return {
     targetUseful,
     usefulWeight: targetUseful,
     scale,
     yieldMode,
     yieldWeight: baseYield,
+    contributingPcTotal: pcTotal,
     yieldUnit: revision.yieldUnit,
     standardPortion: revision.standardPortion,
     portionUnit: revision.portionUnit,

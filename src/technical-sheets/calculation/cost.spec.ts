@@ -1,8 +1,4 @@
-import {
-  costAssignedToPortions,
-  costOfQuantity,
-  costPerPortion,
-} from './cost';
+import { costAssignedToPortions, costOfQuantity, costPerPortion } from './cost';
 import { CalculationError } from './units';
 
 describe('costOfQuantity', () => {
@@ -23,9 +19,7 @@ describe('costOfQuantity', () => {
   });
 
   it('rejeita preço ausente (null)', () => {
-    expect(() => costOfQuantity(1, null as unknown as number)).toThrow(
-      CalculationError,
-    );
+    expect(() => costOfQuantity(1, null)).toThrow(CalculationError);
   });
 });
 
