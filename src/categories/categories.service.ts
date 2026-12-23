@@ -11,14 +11,30 @@ export class CreateCategoryDto {
 export class CategoriesService {
   constructor(private readonly prisma: PrismaService) {}
 
-  findAll() {
-    return this.prisma.category.findMany({
-      where: { isActive: true },
-      orderBy: { sortOrder: 'asc' },
+  async findAll(restaurantId: string) {
+    const categories = await this.prisma.category.findMany({
+      where: { restaurantId, isActive: true },
+      orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }, { id: 'asc' }],
     });
+
+    const seen = new Set<string>();
+    return categories
+      .map((category) => ({ ...category, name: category.name.trim() }))
+      .filter((category) => {
+        const key = category.name.toLocaleLowerCase('pt-BR');
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      });
   }
 
-  create(dto: CreateCategoryDto) {
-    return this.prisma.category.create({ data: dto as any });
+  create(dto: CreateCategoryDto, restaurantId: string) {
+    return this.prisma.category.create({
+      data: {
+        name: dto.name.trim(),
+        ...(dto.sortOrder !== undefined ? { sortOrder: dto.sortOrder } : {}),
+        restaurantId,
+      },
+    });
   }
 }

@@ -4,8 +4,10 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { DeviationStatus, Prisma } from '@prisma/client';
+import { DeviationStatus, Prisma, StockMovementType } from '@prisma/client';
 import { PrismaService } from '../common/prisma.service';
+import { StockService } from '../stock/stock.service';
+import { GenerateDeviationMovementDto } from './dto/generate-deviation-movement.dto';
 import { buildDeviationCode } from './deviations.code';
 import { CloseDeviationDto } from './dto/close-deviation.dto';
 import { CreateDeviationDto } from './dto/create-deviation.dto';
@@ -20,6 +22,7 @@ import {
 
 export const DEVIATION_INCLUDE = {
   order: { select: { id: true, code: true, status: true } },
+  ingredient: { select: { id: true, name: true, unit: true } },
   events: {
     include: { user: { select: { name: true } } },
     orderBy: { at: 'asc' as const },
@@ -31,12 +34,18 @@ export type DeviationWithRelations = Prisma.DeviationGetPayload<{
 }>;
 
 type DeviationSummaryRow = Prisma.DeviationGetPayload<{
-  include: { order: { select: { id: true; code: true } } };
+  include: {
+    order: { select: { id: true; code: true } };
+    ingredient: { select: { id: true; name: true; unit: true } };
+  };
 }>;
 
 @Injectable()
 export class DeviationsService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly stock: StockService,
+  ) {}
 
   async list(
     query: ListDeviationsQuery,
@@ -50,7 +59,10 @@ export class DeviationsService {
         ...(query.orderId ? { orderId: query.orderId } : {}),
       },
       orderBy: { openedAt: 'desc' },
-      include: { order: { select: { id: true, code: true } } },
+      include: {
+        order: { select: { id: true, code: true } },
+        ingredient: { select: { id: true, name: true, unit: true } },
+      },
     });
     return deviations.map((deviation) => this.toSummary(deviation));
   }
@@ -88,6 +100,16 @@ export class DeviationsService {
       orderId = order.id;
     }
 
+    let ingredientId: string | null = null;
+    if (dto.ingredientId) {
+      const ingredient = await this.prisma.ingredient.findFirst({
+        where: { id: dto.ingredientId, restaurantId },
+        select: { id: true },
+      });
+      if (!ingredient) throw new NotFoundException('Insumo não encontrado');
+      ingredientId = ingredient.id;
+    }
+
     const id = await this.createWithRetry({
       dto,
       userId,
@@ -98,6 +120,7 @@ export class DeviationsService {
       originStep,
       impactedUnit,
       orderId,
+      ingredientId,
     });
 
     return this.findOne(id, restaurantId);
@@ -110,6 +133,55 @@ export class DeviationsService {
     });
     if (!deviation) throw new NotFoundException('Desvio não encontrado');
     return this.toDetail(deviation);
+  }
+
+  async generateStockMovement(
+    id: string,
+    dto: GenerateDeviationMovementDto,
+    userId: string,
+    restaurantId: string,
+  ) {
+    if (dto.type !== 'LOSS' && dto.type !== 'ADJUSTMENT') {
+      throw new BadRequestException('Tipo de movimentação inválido');
+    }
+    const quantity = Number(dto.quantity);
+    if (!Number.isFinite(quantity) || quantity <= 0) {
+      throw new BadRequestException('Quantidade deve ser maior que zero');
+    }
+
+    return this.prisma.$transaction(async (tx) => {
+      const deviation = await tx.deviation.findFirst({
+        where: { id, restaurantId },
+        select: {
+          id: true,
+          code: true,
+          ingredientId: true,
+          ingredient: { select: { id: true, name: true, unit: true } },
+        },
+      });
+      if (!deviation) throw new NotFoundException('Desvio não encontrado');
+      if (!deviation.ingredientId || !deviation.ingredient) {
+        throw new BadRequestException(
+          'Desvio não possui insumo vinculado para gerar movimentação',
+        );
+      }
+
+      const notes = this.trimOrNull(dto.notes) ?? `Desvio ${deviation.code}`;
+      const movementType =
+        dto.type === 'LOSS'
+          ? StockMovementType.LOSS
+          : StockMovementType.ADJUSTMENT;
+
+      return this.stock.debit(tx, {
+        restaurantId,
+        ingredientId: deviation.ingredientId,
+        quantity,
+        type: movementType,
+        createdBy: userId,
+        notes,
+        deviationId: deviation.id,
+      });
+    });
   }
 
   async transition(
@@ -295,6 +367,7 @@ export class DeviationsService {
     originStep: string | null;
     impactedUnit: string | null;
     orderId: string | null;
+    ingredientId: string | null;
   }): Promise<string> {
     const {
       dto,
@@ -306,6 +379,7 @@ export class DeviationsService {
       originStep,
       impactedUnit,
       orderId,
+      ingredientId,
     } = input;
 
     for (let attempt = 0; attempt < 5; attempt += 1) {
@@ -316,6 +390,7 @@ export class DeviationsService {
             data: {
               restaurantId,
               orderId,
+              ingredientId,
               code,
               openedAt: new Date(),
               originStep,
@@ -469,6 +544,7 @@ export class DeviationsService {
       newDueAt: deviation.newDueAt,
       openedAt: deviation.openedAt,
       order: deviation.order,
+      ingredient: deviation.ingredient,
     };
   }
 
@@ -485,6 +561,8 @@ export class DeviationsService {
       openedAt: deviation.openedAt,
       orderId: deviation.orderId,
       order: deviation.order,
+      ingredientId: deviation.ingredientId,
+      ingredient: deviation.ingredient,
       originStep: deviation.originStep,
       impactedQuantity:
         deviation.impactedQuantity === null

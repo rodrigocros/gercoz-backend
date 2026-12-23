@@ -15,6 +15,21 @@ type CatalogQuery = {
   methodId?: string;
   factorTypeId?: string;
   search?: string;
+  ids?: string | string[];
+  page?: number | string;
+  pageSize?: number | string;
+};
+
+const DEFAULT_CATALOG_PAGE_SIZE = 50;
+const MAX_CATALOG_PAGE_SIZE = 200;
+
+const parsePositiveInt = (
+  value: number | string | undefined,
+  fallback: number,
+): number => {
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed) || parsed < 1) return fallback;
+  return Math.floor(parsed);
 };
 
 const CATALOG_INCLUDE = {
@@ -42,12 +57,27 @@ export class YieldsService {
 
   async findCatalogFactors(query: CatalogQuery) {
     const search = query.search?.trim();
+    const ids = Array.from(
+      new Set(
+        (Array.isArray(query.ids) ? query.ids : [query.ids ?? ''])
+          .flatMap((value) => value.split(','))
+          .map((value) => value.trim())
+          .filter(Boolean),
+      ),
+    );
+    const page = parsePositiveInt(query.page, 1);
+    const pageSize = Math.min(
+      parsePositiveInt(query.pageSize, DEFAULT_CATALOG_PAGE_SIZE),
+      MAX_CATALOG_PAGE_SIZE,
+    );
+
     const where: Prisma.YieldCatalogFactorWhereInput = {
       archivedAt: null,
       ...(query.categoryId ? { categoryId: query.categoryId } : {}),
       ...(query.foodId ? { foodId: query.foodId } : {}),
       ...(query.methodId ? { methodId: query.methodId } : {}),
       ...(query.factorTypeId ? { factorTypeId: query.factorTypeId } : {}),
+      ...(ids.length > 0 ? { id: { in: ids } } : {}),
       ...(search
         ? {
             OR: [
@@ -61,18 +91,29 @@ export class YieldsService {
         : {}),
     };
 
-    const rows = await this.prisma.yieldCatalogFactor.findMany({
-      where,
-      orderBy: [
-        { category: { name: 'asc' } },
-        { food: { name: 'asc' } },
-        { method: { name: 'asc' } },
-        { id: 'asc' },
-      ],
-      include: CATALOG_INCLUDE,
-    });
+    const [total, rows] = await Promise.all([
+      this.prisma.yieldCatalogFactor.count({ where }),
+      this.prisma.yieldCatalogFactor.findMany({
+        where,
+        orderBy: [
+          { category: { name: 'asc' } },
+          { food: { name: 'asc' } },
+          { method: { name: 'asc' } },
+          { id: 'asc' },
+        ],
+        skip: (page - 1) * pageSize,
+        take: pageSize,
+        include: CATALOG_INCLUDE,
+      }),
+    ]);
 
-    return rows.map((row) => this.mapCatalogFactor(row));
+    return {
+      items: rows.map((row) => this.mapCatalogFactor(row)),
+      total,
+      page,
+      pageSize,
+      totalPages: Math.max(1, Math.ceil(total / pageSize)),
+    };
   }
 
   async getCatalogMetadata() {

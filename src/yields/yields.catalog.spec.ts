@@ -3,7 +3,7 @@ import { YieldsService } from './yields.service';
 import { PrismaService } from '../common/prisma.service';
 
 const mockPrisma = {
-  yieldCatalogFactor: { findMany: jest.fn() },
+  yieldCatalogFactor: { findMany: jest.fn(), count: jest.fn() },
   yieldCategory: { findMany: jest.fn() },
   yieldFood: { findMany: jest.fn() },
   yieldMethod: { findMany: jest.fn() },
@@ -29,6 +29,7 @@ describe('YieldsService — catálogo', () => {
   });
 
   it('lista o catálogo com filtros e converte decimais em números', async () => {
+    mockPrisma.yieldCatalogFactor.count.mockResolvedValue(1);
     mockPrisma.yieldCatalogFactor.findMany.mockResolvedValue([
       {
         id: 'UFCG-128',
@@ -65,9 +66,17 @@ describe('YieldsService — catálogo', () => {
         { method: { name: 'asc' } },
         { id: 'asc' },
       ],
+      skip: 0,
+      take: 50,
       include: expect.any(Object),
     });
-    expect(result[0]).toEqual(
+    expect(result).toMatchObject({
+      total: 1,
+      page: 1,
+      pageSize: 50,
+      totalPages: 1,
+    });
+    expect(result.items[0]).toEqual(
       expect.objectContaining({
         id: 'UFCG-128',
         fator: 0.63,
@@ -81,6 +90,7 @@ describe('YieldsService — catálogo', () => {
   });
 
   it('busca textual em alimento, descrição, método, categoria e código', async () => {
+    mockPrisma.yieldCatalogFactor.count.mockResolvedValue(0);
     mockPrisma.yieldCatalogFactor.findMany.mockResolvedValue([]);
 
     await service.findCatalogFactors({ search: '  frango  ' });
@@ -89,6 +99,32 @@ describe('YieldsService — catálogo', () => {
     expect(where.OR).toHaveLength(5);
     expect(where.OR[0]).toEqual({
       id: { contains: 'frango', mode: 'insensitive' },
+    });
+  });
+
+  it('pagina no servidor com limite máximo e filtra por ids', async () => {
+    mockPrisma.yieldCatalogFactor.count.mockResolvedValue(120);
+    mockPrisma.yieldCatalogFactor.findMany.mockResolvedValue([]);
+
+    const result = await service.findCatalogFactors({
+      page: '2',
+      pageSize: '500',
+      ids: 'f1, f2, f1',
+    });
+
+    expect(mockPrisma.yieldCatalogFactor.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ id: { in: ['f1', 'f2'] } }),
+        skip: 200,
+        take: 200,
+      }),
+    );
+    expect(result).toMatchObject({
+      items: [],
+      total: 120,
+      page: 2,
+      pageSize: 200,
+      totalPages: 1,
     });
   });
 

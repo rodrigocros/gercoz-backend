@@ -6,6 +6,7 @@ import {
 import { Test } from '@nestjs/testing';
 import { PrismaService } from '../common/prisma.service';
 import { DeviationsService } from './deviations.service';
+import { StockService } from '../stock/stock.service';
 
 import { baseDeviation } from './deviations.fixtures';
 
@@ -17,8 +18,10 @@ const mockPrisma = {
   },
   deviationEvent: { create: jest.fn() },
   productionOrder: { findFirst: jest.fn() },
+  ingredient: { findFirst: jest.fn() },
   $transaction: jest.fn((callback) => callback(mockPrisma)),
 };
+const mockStock = { debit: jest.fn() };
 
 const createDto = {
   requirement: 'Temperatura da câmara',
@@ -37,6 +40,7 @@ describe('DeviationsService — criação e leitura', () => {
       providers: [
         DeviationsService,
         { provide: PrismaService, useValue: mockPrisma },
+        { provide: StockService, useValue: mockStock },
       ],
     }).compile();
     service = module.get(DeviationsService);
@@ -98,6 +102,50 @@ describe('DeviationsService — criação e leitura', () => {
       userId: 'user-1',
       userName: 'Carlos',
     });
+  });
+
+  it('vincula insumo opcional validando o restaurante', async () => {
+    mockPrisma.deviation.findMany.mockResolvedValue([]);
+    mockPrisma.deviation.create.mockResolvedValue({ id: 'dev-1' });
+    mockPrisma.ingredient.findFirst.mockResolvedValue({ id: 'ing-1' });
+    mockPrisma.deviation.findFirst.mockResolvedValue({
+      ...baseDeviation,
+      ingredientId: 'ing-1',
+      ingredient: { id: 'ing-1', name: 'Arroz', unit: 'KG' },
+      events: [],
+    });
+
+    const result = await service.create(
+      { ...createDto, ingredientId: 'ing-1' },
+      'user-1',
+      'rest-1',
+    );
+
+    expect(mockPrisma.ingredient.findFirst).toHaveBeenCalledWith({
+      where: { id: 'ing-1', restaurantId: 'rest-1' },
+      select: { id: true },
+    });
+    expect(mockPrisma.deviation.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ ingredientId: 'ing-1' }),
+      }),
+    );
+    expect(result.ingredient).toEqual({
+      id: 'ing-1',
+      name: 'Arroz',
+      unit: 'KG',
+    });
+  });
+
+  it('recusa insumo de outro restaurante', async () => {
+    mockPrisma.ingredient.findFirst.mockResolvedValue(null);
+    await expect(
+      service.create(
+        { ...createDto, ingredientId: 'ing-x' },
+        'user-1',
+        'rest-1',
+      ),
+    ).rejects.toThrow(new NotFoundException('Insumo não encontrado'));
   });
 
   it('recusa quantidade impactada sem unidade', async () => {
@@ -245,5 +293,100 @@ describe('DeviationsService — criação e leitura', () => {
       userId: 'user-2',
       userName: 'Beatriz',
     });
+  });
+});
+
+describe('DeviationsService — movimentação vinculada', () => {
+  let service: DeviationsService;
+
+  beforeEach(async () => {
+    jest.resetAllMocks();
+    const module = await Test.createTestingModule({
+      providers: [
+        DeviationsService,
+        { provide: PrismaService, useValue: mockPrisma },
+        { provide: StockService, useValue: mockStock },
+      ],
+    }).compile();
+    service = module.get(DeviationsService);
+    mockPrisma.$transaction.mockImplementation((callback) =>
+      callback(mockPrisma),
+    );
+    mockStock.debit.mockResolvedValue({
+      id: 'mov-1',
+      type: 'LOSS',
+      quantity: 2,
+    });
+  });
+
+  it('gera baixa LOSS vinculada ao desvio e insumo', async () => {
+    mockPrisma.deviation.findFirst.mockResolvedValue({
+      id: 'dev-1',
+      code: 'DV-2026-0001',
+      ingredientId: 'ing-1',
+      ingredient: { id: 'ing-1', name: 'Arroz', unit: 'KG' },
+    });
+
+    const result = await service.generateStockMovement(
+      'dev-1',
+      { type: 'LOSS', quantity: 2 },
+      'user-1',
+      'rest-1',
+    );
+
+    expect(mockStock.debit).toHaveBeenCalledWith(mockPrisma, {
+      restaurantId: 'rest-1',
+      ingredientId: 'ing-1',
+      quantity: 2,
+      type: 'LOSS',
+      createdBy: 'user-1',
+      notes: 'Desvio DV-2026-0001',
+      deviationId: 'dev-1',
+    });
+    expect(result).toEqual({ id: 'mov-1', type: 'LOSS', quantity: 2 });
+  });
+
+  it('gera ADJUSTMENT com observação informada', async () => {
+    mockPrisma.deviation.findFirst.mockResolvedValue({
+      id: 'dev-1',
+      code: 'DV-2026-0001',
+      ingredientId: 'ing-1',
+      ingredient: { id: 'ing-1', name: 'Arroz', unit: 'KG' },
+    });
+
+    await service.generateStockMovement(
+      'dev-1',
+      { type: 'ADJUSTMENT', quantity: 1.5, notes: 'Ajuste por desvio' },
+      'user-1',
+      'rest-1',
+    );
+
+    expect(mockStock.debit).toHaveBeenCalledWith(
+      mockPrisma,
+      expect.objectContaining({
+        type: 'ADJUSTMENT',
+        notes: 'Ajuste por desvio',
+        quantity: 1.5,
+      }),
+    );
+  });
+
+  it('recusa desvio sem insumo vinculado', async () => {
+    mockPrisma.deviation.findFirst.mockResolvedValue({
+      id: 'dev-1',
+      code: 'DV-2026-0001',
+      ingredientId: null,
+      ingredient: null,
+    });
+
+    await expect(
+      service.generateStockMovement(
+        'dev-1',
+        { type: 'LOSS', quantity: 1 },
+        'user-1',
+        'rest-1',
+      ),
+    ).rejects.toThrow('Desvio não possui insumo vinculado');
+    expect(mockStock.debit).not.toHaveBeenCalled();
   });
 });

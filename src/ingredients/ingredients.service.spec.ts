@@ -63,7 +63,7 @@ const mockPrisma = {
 };
 
 const mockEventEmitter = { emit: jest.fn() };
-const mockStock = { credit: jest.fn(), debit: jest.fn() };
+const mockStock = { credit: jest.fn(), debit: jest.fn(), adjust: jest.fn() };
 
 describe('IngredientsService', () => {
   let service: IngredientsService;
@@ -72,6 +72,7 @@ describe('IngredientsService', () => {
     jest.clearAllMocks();
     mockStock.credit.mockResolvedValue(undefined);
     mockStock.debit.mockResolvedValue(undefined);
+    mockStock.adjust.mockResolvedValue(undefined);
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         IngredientsService,
@@ -783,5 +784,88 @@ describe('IngredientsService', () => {
       ).rejects.toThrow(NotFoundException);
       expect(mockPrisma.purchase.delete).not.toHaveBeenCalled();
     });
+  });
+});
+
+describe('IngredientsService — estoque manual', () => {
+  let service: IngredientsService;
+
+  beforeEach(async () => {
+    jest.clearAllMocks();
+    const module: TestingModule = await Test.createTestingModule({
+      providers: [
+        IngredientsService,
+        { provide: PrismaService, useValue: mockPrisma },
+        { provide: EventEmitter2, useValue: mockEventEmitter },
+        { provide: StockService, useValue: mockStock },
+      ],
+    }).compile();
+    service = module.get(IngredientsService);
+  });
+
+  it('ajusta inventário com motivo obrigatório', async () => {
+    mockStock.adjust.mockResolvedValue({ id: 'mov-1', type: 'ADJUSTMENT' });
+
+    const result = await service.adjustStock(
+      'ing-1',
+      { quantity: 12, reason: ' Contagem física ' },
+      'user-1',
+      'rest-1',
+    );
+
+    expect(mockStock.adjust).toHaveBeenCalledWith(mockPrisma, {
+      restaurantId: 'rest-1',
+      ingredientId: 'ing-1',
+      quantity: 12,
+      type: 'ADJUSTMENT',
+      createdBy: 'user-1',
+      notes: 'Contagem física',
+    });
+    expect(result).toEqual({ id: 'mov-1', type: 'ADJUSTMENT' });
+  });
+
+  it('recusa ajuste sem motivo', async () => {
+    await expect(
+      service.adjustStock(
+        'ing-1',
+        { quantity: 12, reason: '   ' },
+        'user-1',
+        'rest-1',
+      ),
+    ).rejects.toThrow('Informe o motivo do ajuste');
+    expect(mockStock.adjust).not.toHaveBeenCalled();
+  });
+
+  it('registra perda como débito LOSS com motivo', async () => {
+    mockStock.debit.mockResolvedValue({ id: 'mov-2', type: 'LOSS' });
+
+    const result = await service.registerLoss(
+      'ing-1',
+      { quantity: 1.5, reason: 'Validade vencida' },
+      'user-1',
+      'rest-1',
+    );
+
+    expect(mockStock.debit).toHaveBeenCalledWith(mockPrisma, {
+      restaurantId: 'rest-1',
+      ingredientId: 'ing-1',
+      quantity: 1.5,
+      type: 'LOSS',
+      createdBy: 'user-1',
+      notes: 'Validade vencida',
+    });
+    expect(result).toEqual({ id: 'mov-2', type: 'LOSS' });
+  });
+
+  it('recusa perda sem motivo', async () => {
+    await expect(
+      service.registerLoss(
+        'ing-1',
+        { quantity: 1, reason: '' },
+        'user-1',
+        'rest-1',
+      ),
+    ).rejects.toThrow('Informe o motivo da perda');
+    expect(mockStock.debit).not.toHaveBeenCalled();
   });
 });

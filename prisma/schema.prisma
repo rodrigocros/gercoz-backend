@@ -210,6 +210,7 @@ model Ingredient {
   sheetItems             SheetItem[]
   productionConsumptions ProductionConsumption[]
   stockMovements         StockMovement[]
+  deviations             Deviation[]
 
   @@unique([restaurantId, name])
 }
@@ -413,6 +414,7 @@ model StockMovement {
   sheetRevisionId         String?
   purchaseId              String?
   purchaseInvoiceId       String?
+  deviationId             String?
   createdBy               String
   notes                   String?
   createdAt               DateTime          @default(now()) @db.Timestamptz(3)
@@ -423,12 +425,14 @@ model StockMovement {
   sheetRevision   TechnicalSheetRevision? @relation(fields: [sheetRevisionId], references: [id], onDelete: SetNull)
   purchase        Purchase?               @relation(fields: [purchaseId], references: [id], onDelete: SetNull)
   purchaseInvoice PurchaseInvoice?        @relation(fields: [purchaseInvoiceId], references: [id], onDelete: SetNull)
+  deviation       Deviation?              @relation(fields: [deviationId], references: [id], onDelete: SetNull)
   user            User                    @relation(fields: [createdBy], references: [id])
 
   @@index([restaurantId, ingredientId, createdAt])
   @@index([restaurantId, createdAt])
   @@index([productionOrderId])
   @@index([purchaseInvoiceId])
+  @@index([deviationId])
 }
 
 model TechnicalSheet {
@@ -771,6 +775,7 @@ model Deviation {
   id                 String          @id @default(cuid())
   restaurantId       String
   orderId            String?
+  ingredientId       String?
   code               String
   openedAt           DateTime        @db.Timestamptz(3)
   originStep         String?
@@ -800,12 +805,15 @@ model Deviation {
   createdAt          DateTime        @default(now()) @db.Timestamptz(3)
   updatedAt          DateTime        @updatedAt @db.Timestamptz(3)
 
-  restaurant Restaurant       @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
-  order      ProductionOrder? @relation(fields: [orderId], references: [id])
-  events     DeviationEvent[]
+  restaurant      Restaurant       @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  order           ProductionOrder? @relation(fields: [orderId], references: [id])
+  ingredient      Ingredient?      @relation(fields: [ingredientId], references: [id], onDelete: SetNull)
+  events          DeviationEvent[]
+  stockMovements  StockMovement[]
 
   @@unique([restaurantId, code])
   @@index([restaurantId, status, openedAt])
+  @@index([ingredientId])
 }
 
 model DeviationEvent {

@@ -19,6 +19,7 @@ import { CreateDeviationDto } from './dto/create-deviation.dto';
 import { DeviationTransitionDto } from './dto/deviation-transition.dto';
 import { ListDeviationsQuery } from './dto/list-deviations.dto';
 import { VerifyDeviationDto } from './dto/verify-deviation.dto';
+import { GenerateDeviationMovementDto } from './dto/generate-deviation-movement.dto';
 
 @Controller('deviations')
 @UseGuards(RolesGuard)
@@ -69,6 +70,21 @@ export class DeviationsController {
     @CurrentUser() user: { userId: string; restaurantId: string },
   ) {
     return this.service.verify(id, dto, user.userId, user.restaurantId);
+  }
+
+  @Post(':id/stock-movement')
+  @HttpCode(HttpStatus.CREATED)
+  generateStockMovement(
+    @Param('id') id: string,
+    @Body() dto: GenerateDeviationMovementDto,
+    @CurrentUser() user: { userId: string; restaurantId: string },
+  ) {
+    return this.service.generateStockMovement(
+      id,
+      dto,
+      user.userId,
+      user.restaurantId,
+    );
   }
 
   @Post(':id/close')

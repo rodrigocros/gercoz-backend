@@ -15,6 +15,7 @@ import { IngredientsService } from './ingredients.service';
 import { CreateIngredientDto } from './dto/create-ingredient.dto';
 import { UpdateIngredientDto } from './dto/update-ingredient.dto';
 import { CreatePurchaseDto } from './dto/create-purchase.dto';
+import { StockAdjustmentDto, StockLossDto } from './dto/stock-manual.dto';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { RolesGuard } from '../auth/guards/roles.guard';
@@ -35,6 +36,36 @@ export class IngredientsController {
       query.isActive !== undefined ? query.isActive === 'true' : undefined;
     return this.ingredientsService.findAll(
       { isActive, name: query.name },
+      user.restaurantId,
+    );
+  }
+
+  @Post(':id/stock/adjustment')
+  @HttpCode(HttpStatus.CREATED)
+  async adjustStock(
+    @Param('id') id: string,
+    @Body() dto: StockAdjustmentDto,
+    @CurrentUser() user: { userId: string; restaurantId: string },
+  ) {
+    return this.ingredientsService.adjustStock(
+      id,
+      dto,
+      user.userId,
+      user.restaurantId,
+    );
+  }
+
+  @Post(':id/stock/loss')
+  @HttpCode(HttpStatus.CREATED)
+  async registerLoss(
+    @Param('id') id: string,
+    @Body() dto: StockLossDto,
+    @CurrentUser() user: { userId: string; restaurantId: string },
+  ) {
+    return this.ingredientsService.registerLoss(
+      id,
+      dto,
+      user.userId,
       user.restaurantId,
     );
   }

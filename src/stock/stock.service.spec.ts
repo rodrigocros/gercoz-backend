@@ -144,6 +144,7 @@ describe('StockService', () => {
             supplier: { select: { id: true, name: true } },
           },
         },
+        deviation: { select: { id: true, code: true } },
       },
     });
   });
@@ -176,5 +177,89 @@ describe('StockService', () => {
       purchaseInvoiceId: 'inv-1',
       totalCost: 5,
     });
+  });
+});
+
+describe('StockService — ajuste de inventário', () => {
+  const tx = {
+    ingredient: { findFirst: jest.fn(), update: jest.fn() },
+    stockMovement: { create: jest.fn() },
+  };
+  const service = new StockService({
+    stockMovement: { findMany: jest.fn() },
+  } as unknown as PrismaService);
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  it('define o saldo contado e registra ADJUSTMENT com a diferença', async () => {
+    tx.ingredient.findFirst.mockResolvedValue({
+      id: 'ing-1',
+      restaurantId: 'rest-1',
+      name: 'Arroz',
+      unit: Unit.KG,
+      stock: 10,
+      costPrice: 5,
+    });
+    tx.ingredient.update.mockResolvedValue({ stock: 7 });
+    tx.stockMovement.create.mockImplementation(async ({ data }) => data);
+
+    const result = await service.adjust(tx as any, {
+      restaurantId: 'rest-1',
+      ingredientId: 'ing-1',
+      quantity: 7,
+      type: StockMovementType.ADJUSTMENT,
+      createdBy: 'user-1',
+      notes: 'Inventário',
+    });
+
+    expect(tx.ingredient.update).toHaveBeenCalledWith({
+      where: { id: 'ing-1' },
+      data: { stock: 7 },
+    });
+    expect(result).toMatchObject({
+      type: StockMovementType.ADJUSTMENT,
+      quantity: 3,
+      balanceBefore: 10,
+      balanceAfter: 7,
+      unitCost: 5,
+      totalCost: 15,
+      notes: 'Inventário',
+    });
+  });
+
+  it('recusa saldo igual ao atual sem gravar movimentação', async () => {
+    tx.ingredient.findFirst.mockResolvedValue({
+      id: 'ing-1',
+      restaurantId: 'rest-1',
+      name: 'Arroz',
+      unit: Unit.KG,
+      stock: 10,
+      costPrice: 5,
+    });
+
+    await expect(
+      service.adjust(tx as any, {
+        restaurantId: 'rest-1',
+        ingredientId: 'ing-1',
+        quantity: 10,
+        type: StockMovementType.ADJUSTMENT,
+        createdBy: 'user-1',
+      }),
+    ).rejects.toThrow('O saldo informado é igual ao saldo atual');
+    expect(tx.stockMovement.create).not.toHaveBeenCalled();
+  });
+
+  it('recusa saldo negativo', async () => {
+    await expect(
+      service.adjust(tx as any, {
+        restaurantId: 'rest-1',
+        ingredientId: 'ing-1',
+        quantity: -1,
+        type: StockMovementType.ADJUSTMENT,
+        createdBy: 'user-1',
+      }),
+    ).rejects.toThrow('Quantidade de estoque deve ser maior ou igual a zero');
   });
 });

@@ -6,8 +6,11 @@ import {
 import { Test } from '@nestjs/testing';
 import { PrismaService } from '../common/prisma.service';
 import { DeviationsService } from './deviations.service';
+import { StockService } from '../stock/stock.service';
 
 import { inVerificationDeviation as baseDeviation } from './deviations.fixtures';
+
+const mockStock = { debit: jest.fn(), adjust: jest.fn() };
 
 const mockPrisma = {
   deviation: {
@@ -38,6 +41,7 @@ describe('DeviationsService — verificação de eficácia e encerramento', () =
       providers: [
         DeviationsService,
         { provide: PrismaService, useValue: mockPrisma },
+        { provide: StockService, useValue: mockStock },
       ],
     }).compile();
     service = module.get(DeviationsService);

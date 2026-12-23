@@ -11,6 +11,7 @@ import { ToNumber } from '../../common/to-number.transform';
 
 export class CreateDeviationDto {
   @IsOptional() @IsString() orderId?: string;
+  @IsOptional() @IsString() ingredientId?: string;
   @IsOptional() @IsString() originStep?: string;
   @IsString({ message: 'Informe o requisito' })
   @MinLength(1, { message: 'Informe o requisito' })

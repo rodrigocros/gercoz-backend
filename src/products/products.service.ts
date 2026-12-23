@@ -1,6 +1,7 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
-import { Prisma } from '@prisma/client';
+import { Prisma, Unit } from '@prisma/client';
 import { PrismaService } from '../common/prisma.service';
+import { convertQuantity } from '../technical-sheets/calculation/units';
 import { CreateProductDto } from './dto/create-product.dto';
 import { UpdateProductDto } from './dto/update-product.dto';
 
@@ -13,11 +14,50 @@ export interface ProductMetrics {
   costPrice: number;
   salePrice: number;
   preparationTime: number;
+  isActive: boolean;
   margin: number;
   marginPct: number;
   roi: number;
   recipeItems: { ingredientId: string; quantity: number; unit: string }[];
 }
+
+
+const round2 = (value: number): number =>
+  Math.round((value + Number.EPSILON) * 100) / 100;
+
+const round4 = (value: number): number =>
+  Math.round((value + Number.EPSILON) * 10000) / 10000;
+
+export interface RecipeCostItem {
+  quantity: Prisma.Decimal | number;
+  unit?: string | null;
+  ingredient: { costPrice: Prisma.Decimal | number; unit?: string | null };
+}
+
+const itemBaseQuantity = (item: RecipeCostItem): number => {
+  const quantity = Number(item.quantity);
+  if (!item.unit || !item.ingredient.unit) return round4(quantity);
+  try {
+    return round4(
+      convertQuantity(
+        quantity,
+        item.unit as Unit,
+        item.ingredient.unit as Unit,
+      ),
+    );
+  } catch {
+    return round4(quantity);
+  }
+};
+
+export const calculateRecipeCost = (items: RecipeCostItem[]): number =>
+  round2(
+    items.reduce(
+      (sum, item) =>
+        sum + itemBaseQuantity(item) * Number(item.ingredient.costPrice),
+      0,
+    ),
+  );
 
 @Injectable()
 export class ProductsService {
@@ -29,11 +69,7 @@ export class ProductsService {
       include: { recipeItems: { include: { ingredient: true } } },
     });
     if (!product) throw new NotFoundException(`Product ${productId} not found`);
-    return product.recipeItems.reduce(
-      (sum, item) =>
-        sum + Number(item.quantity) * Number(item.ingredient.costPrice),
-      0,
-    );
+    return calculateRecipeCost(product.recipeItems);
   }
 
   private calcMetrics(product: {
@@ -44,20 +80,17 @@ export class ProductsService {
     salePrice: Prisma.Decimal | number;
     preparationTime: number;
     category?: { name: string } | null;
+    isActive?: boolean;
     recipeItems: {
       ingredientId: string;
       quantity: Prisma.Decimal | number;
       unit: string;
-      ingredient: { costPrice: Prisma.Decimal | number };
+      ingredient: { costPrice: Prisma.Decimal | number; unit?: string | null };
     }[];
   }): ProductMetrics {
-    const costPrice = product.recipeItems.reduce(
-      (sum, item) =>
-        sum + Number(item.quantity) * Number(item.ingredient.costPrice),
-      0,
-    );
-    const salePrice = Number(product.salePrice);
-    const margin = salePrice - costPrice;
+    const costPrice = calculateRecipeCost(product.recipeItems);
+    const salePrice = round2(Number(product.salePrice));
+    const margin = round2(salePrice - costPrice);
     const marginPct = salePrice > 0 ? (margin / salePrice) * 100 : 0;
     const roi = costPrice > 0 ? (margin / costPrice) * 100 : 0;
     return {
@@ -69,6 +102,7 @@ export class ProductsService {
       costPrice,
       salePrice,
       preparationTime: product.preparationTime,
+      isActive: product.isActive ?? true,
       margin,
       marginPct,
       roi,
@@ -82,7 +116,7 @@ export class ProductsService {
 
   async findAll(restaurantId: string): Promise<ProductMetrics[]> {
     const products = await this.prisma.product.findMany({
-      where: { isActive: true, archivedAt: null, restaurantId },
+      where: { archivedAt: null, restaurantId },
       include: {
         category: true,
         recipeItems: { include: { ingredient: true } },
@@ -116,19 +150,20 @@ export class ProductsService {
 
     const ingredients = product.recipeItems.map((item) => {
       const unitCost = Number(item.ingredient.costPrice);
-      const partialCost = Number(item.quantity) * unitCost;
+      const quantity = itemBaseQuantity(item);
+      const partialCost = round2(quantity * unitCost);
       return {
         name: item.ingredient.name,
-        quantity: Number(item.quantity),
-        unit: item.unit,
+        quantity,
+        unit: item.ingredient.unit ?? item.unit,
         unitCost,
         partialCost,
       };
     });
 
-    const totalCost = ingredients.reduce((s, i) => s + i.partialCost, 0);
-    const salePrice = Number(product.salePrice);
-    const margin = salePrice - totalCost;
+    const totalCost = round2(ingredients.reduce((s, i) => s + i.partialCost, 0));
+    const salePrice = round2(Number(product.salePrice));
+    const margin = round2(salePrice - totalCost);
     const marginPct = salePrice > 0 ? (margin / salePrice) * 100 : 0;
     const roi = totalCost > 0 ? (margin / totalCost) * 100 : 0;
 
@@ -147,11 +182,13 @@ export class ProductsService {
   }
 
   async create(dto: CreateProductDto, restaurantId: string) {
-    const { recipeItems, ...productData } = dto;
+    const { recipeItems, isActive: _ignoredIsActive, ...productData } = dto;
+    void _ignoredIsActive;
     return this.prisma.$transaction(async (tx) => {
       return tx.product.create({
         data: {
           ...productData,
+          isActive: false,
           restaurantId,
           recipeItems: {
             create: recipeItems.map((item) => ({

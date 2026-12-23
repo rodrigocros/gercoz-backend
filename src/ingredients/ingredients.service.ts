@@ -9,6 +9,7 @@ import { EventEmitter2 } from '@nestjs/event-emitter';
 import { CreateIngredientDto } from './dto/create-ingredient.dto';
 import { UpdateIngredientDto } from './dto/update-ingredient.dto';
 import { CreatePurchaseDto } from './dto/create-purchase.dto';
+import { StockAdjustmentDto, StockLossDto } from './dto/stock-manual.dto';
 import { Prisma, PurchaseSource, StockMovementType } from '@prisma/client';
 import { StockService } from '../stock/stock.service';
 
@@ -231,6 +232,48 @@ export class IngredientsService {
     }
 
     return result.purchase;
+  }
+
+  async adjustStock(
+    ingredientId: string,
+    dto: StockAdjustmentDto,
+    userId: string,
+    restaurantId: string,
+  ) {
+    const reason = dto.reason?.trim();
+    if (!reason) throw new BadRequestException('Informe o motivo do ajuste');
+
+    return this.prisma.$transaction(async (tx) =>
+      this.stock.adjust(tx, {
+        restaurantId,
+        ingredientId,
+        quantity: dto.quantity,
+        type: StockMovementType.ADJUSTMENT,
+        createdBy: userId,
+        notes: reason,
+      }),
+    );
+  }
+
+  async registerLoss(
+    ingredientId: string,
+    dto: StockLossDto,
+    userId: string,
+    restaurantId: string,
+  ) {
+    const reason = dto.reason?.trim();
+    if (!reason) throw new BadRequestException('Informe o motivo da perda');
+
+    return this.prisma.$transaction(async (tx) =>
+      this.stock.debit(tx, {
+        restaurantId,
+        ingredientId,
+        quantity: dto.quantity,
+        type: StockMovementType.LOSS,
+        createdBy: userId,
+        notes: reason,
+      }),
+    );
   }
 
   async findPurchases(

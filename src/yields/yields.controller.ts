@@ -38,6 +38,9 @@ export class YieldsController {
       methodId?: string;
       factorTypeId?: string;
       search?: string;
+      ids?: string;
+      page?: string;
+      pageSize?: string;
     },
   ) {
     return this.yieldsService.findCatalogFactors(query);

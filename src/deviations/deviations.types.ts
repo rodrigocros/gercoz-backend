@@ -14,7 +14,14 @@ export interface DeviationEventDetail {
   notes: string | null;
 }
 
+export interface DeviationIngredientRef {
+  id: string;
+  name: string;
+  unit: string;
+}
+
 export interface DeviationSummary {
+  ingredient: DeviationIngredientRef | null;
   id: string;
   code: string;
   status: DeviationStatus;
@@ -29,6 +36,7 @@ export interface DeviationSummary {
 
 export interface DeviationDetail extends Omit<DeviationSummary, 'order'> {
   orderId: string | null;
+  ingredientId: string | null;
   order: { id: string; code: string; status: ProductionStatus } | null;
   originStep: string | null;
   impactedQuantity: number | null;

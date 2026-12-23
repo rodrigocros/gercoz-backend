@@ -71,7 +71,7 @@ describe('DashboardService', () => {
       expect(result.categoryName).toBe('Sem Categoria');
     });
 
-    it('handles zero costPrice gracefully (roi = 0)', () => {
+    it('marca produto sem custo e não classifica como ALTO', () => {
       const product = {
         id: 'p3',
         name: 'NoCost',
@@ -82,6 +82,7 @@ describe('DashboardService', () => {
       const result = (service as any).computeMetrics(product);
       expect(result.costPrice).toBe(0);
       expect(result.roi).toBe(0);
+      expect(result.classification).toBe('SEM_CUSTO');
     });
 
     it('calcula costPrice numérico quando quantity e costPrice são Decimal', () => {
@@ -177,6 +178,34 @@ describe('DashboardService', () => {
       );
     });
 
+    it('exclui produtos sem custo das médias e contagens', async () => {
+      mockPrisma.product.findMany.mockResolvedValue([
+        {
+          id: 'p1',
+          name: 'Com custo',
+          salePrice: 100,
+          category: { name: 'C' },
+          recipeItems: [{ quantity: 1, ingredient: { costPrice: 40 } }],
+        },
+        {
+          id: 'p2',
+          name: 'Sem custo',
+          salePrice: 100,
+          category: { name: 'C' },
+          recipeItems: [],
+        },
+      ]);
+      mockPrisma.ingredient.findMany.mockResolvedValue([]);
+      const summary = await service.getSummary('rest-1');
+      expect(summary.totalProducts).toBe(2);
+      expect(summary.noCostCount).toBe(1);
+      expect(summary.highMarginCount).toBe(1);
+      expect(summary.mediumMarginCount).toBe(0);
+      expect(summary.lowMarginCount).toBe(0);
+      expect(summary.avgMarginPct).toBe(60);
+      expect(summary.mostProfitableProduct?.name).toBe('Com custo');
+    });
+
     it('identifies low stock ingredients', async () => {
       mockPrisma.product.findMany.mockResolvedValue([]);
       mockPrisma.ingredient.findMany.mockResolvedValue([
@@ -186,6 +215,9 @@ describe('DashboardService', () => {
       const summary = await service.getSummary('rest-1');
       expect(summary.ingredientsLowStock).toHaveLength(1);
       expect(summary.ingredientsLowStock[0].name).toBe('Flour');
+      expect(summary.stockAlerts).toEqual([
+        { id: 'i1', name: 'Flour', unit: undefined, stock: 2, minStock: 5 },
+      ]);
     });
   });
 

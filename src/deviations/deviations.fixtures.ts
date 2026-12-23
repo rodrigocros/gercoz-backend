@@ -2,6 +2,7 @@ export const baseDeviation = {
   id: 'dev-1',
   restaurantId: 'rest-1',
   orderId: null,
+  ingredientId: null,
   code: 'DV-2026-0001',
   openedAt: new Date('2026-12-14T10:00:00Z'),
   originStep: null,
@@ -31,6 +32,7 @@ export const baseDeviation = {
   createdAt: new Date('2026-12-14T10:00:00Z'),
   updatedAt: new Date('2026-12-14T10:00:00Z'),
   order: null,
+  ingredient: null,
   events: [],
 };
 

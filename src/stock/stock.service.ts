@@ -22,6 +22,7 @@ export interface StockMutationInput {
   sheetRevisionId?: string | null;
   purchaseId?: string | null;
   purchaseInvoiceId?: string | null;
+  deviationId?: string | null;
   createdBy: string;
   notes?: string | null;
 }
@@ -109,6 +110,7 @@ export class StockService {
         sheetRevisionId: input.sheetRevisionId ?? null,
         purchaseId: input.purchaseId ?? null,
         purchaseInvoiceId: input.purchaseInvoiceId ?? null,
+        deviationId: input.deviationId ?? null,
         createdBy: input.createdBy,
         notes: input.notes ?? null,
       },
@@ -159,6 +161,72 @@ export class StockService {
         sheetRevisionId: input.sheetRevisionId ?? null,
         purchaseId: input.purchaseId ?? null,
         purchaseInvoiceId: input.purchaseInvoiceId ?? null,
+        deviationId: input.deviationId ?? null,
+        createdBy: input.createdBy,
+        notes: input.notes ?? null,
+      },
+    });
+  }
+
+  /**
+   * Define o saldo contado do insumo e registra um ajuste de inventário na
+   * mesma transação. A quantidade da movimentação é a diferença absoluta.
+   */
+  async adjust(
+    tx: Tx,
+    input: {
+      restaurantId: string;
+      ingredientId: string;
+      quantity: number;
+      type: StockMovementType;
+      createdBy: string;
+      notes?: string | null;
+      deviationId?: string | null;
+    },
+  ) {
+    const target = round4(input.quantity);
+    if (!(target >= 0)) {
+      throw new BadRequestException(
+        'Quantidade de estoque deve ser maior ou igual a zero',
+      );
+    }
+
+    const ingredient = await tx.ingredient.findFirst({
+      where: { id: input.ingredientId, restaurantId: input.restaurantId },
+    });
+    if (!ingredient) throw new NotFoundException('Insumo não encontrado');
+
+    const balanceBefore = round4(Number(ingredient.stock));
+    if (balanceBefore === target) {
+      throw new BadRequestException('O saldo informado é igual ao saldo atual');
+    }
+
+    const updated = await tx.ingredient.update({
+      where: { id: input.ingredientId },
+      data: { stock: target },
+    });
+    const balanceAfter = round4(Number(updated.stock));
+    const delta = Math.abs(balanceAfter - balanceBefore);
+    const unitCost =
+      ingredient.costPrice === undefined || ingredient.costPrice === null
+        ? null
+        : Number(ingredient.costPrice);
+
+    return tx.stockMovement.create({
+      data: {
+        restaurantId: input.restaurantId,
+        ingredientId: input.ingredientId,
+        type: input.type,
+        quantity: delta,
+        unit: ingredient.unit,
+        balanceBefore,
+        balanceAfter,
+        unitCost,
+        totalCost:
+          unitCost === null
+            ? null
+            : Math.round((unitCost * delta + Number.EPSILON) * 100) / 100,
+        deviationId: input.deviationId ?? null,
         createdBy: input.createdBy,
         notes: input.notes ?? null,
       },
@@ -201,6 +269,7 @@ export class StockService {
             supplier: { select: { id: true, name: true } },
           },
         },
+        deviation: { select: { id: true, code: true } },
       },
     });
   }

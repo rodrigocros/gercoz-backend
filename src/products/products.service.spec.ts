@@ -67,12 +67,18 @@ describe('ProductsService', () => {
         name: 'Pizza Margherita', salePrice: 45.0,
         recipeItems: [{ ingredientId: 'ing-1', quantity: 0.4, unit: 'KG' }],
       };
-      const createdProduct = { id: 'prod-new', ...dto };
+      const createdProduct = { id: 'prod-new', ...dto, isActive: false };
+      const create = jest.fn().mockResolvedValue(createdProduct);
       mockPrisma.$transaction.mockImplementation(async (fn: any) =>
-        fn({ product: { create: jest.fn().mockResolvedValue(createdProduct) } })
+        fn({ product: { create } })
       );
       const result = await service.create(dto as any, 'rest-1');
       expect(mockPrisma.$transaction).toHaveBeenCalledTimes(1);
+      expect(create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ isActive: false, restaurantId: 'rest-1' }),
+        }),
+      );
       expect(result).toEqual(createdProduct);
     });
   });
@@ -94,12 +100,27 @@ describe('ProductsService', () => {
       expect(result[0].roi).toBeCloseTo(260);
     });
 
-    it('passes restaurantId to prisma where clause', async () => {
+    it('passes restaurantId to prisma where clause e inclui rascunhos', async () => {
       mockPrisma.product.findMany.mockResolvedValue([]);
       await service.findAll('rest-1');
       expect(mockPrisma.product.findMany).toHaveBeenCalledWith(
-        expect.objectContaining({ where: expect.objectContaining({ restaurantId: 'rest-1' }) }),
+        expect.objectContaining({
+          where: { archivedAt: null, restaurantId: 'rest-1' },
+        }),
       );
+    });
+
+    it('converte unidade do item antes de calcular o custo', async () => {
+      mockPrisma.product.findMany.mockResolvedValue([{
+        id: 'p2', name: 'Bolo', salePrice: 50, isActive: true,
+        category: { name: 'Doces' },
+        recipeItems: [
+          { quantity: 500, unit: 'G', ingredient: { costPrice: 20, unit: 'KG' } },
+        ],
+      }]);
+      const result = await service.findAll('rest-1');
+      expect(result[0].costPrice).toBe(10);
+      expect(result[0].isActive).toBe(true);
     });
   });
 
